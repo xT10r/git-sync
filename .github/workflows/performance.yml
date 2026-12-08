@@ -24,7 +24,8 @@ jobs:
           set -euo pipefail
           mkdir -p ../reports
           go version > ../reports/go-version.txt
-          go test -tags=performance -list '^TestCachedAllocationBudgets$' ./internal/mirror | grep -qx TestCachedAllocationBudgets
+          go test -tags=performance -list '^TestCachedAllocationBudgets$' ./internal/mirror > ../reports/allocation-test-list.txt
+          grep -Fxq TestCachedAllocationBudgets ../reports/allocation-test-list.txt
           go test -tags=performance -run '^TestCachedAllocationBudgets$' \
             -benchtime=3x -count=1 -json ./internal/mirror | tee ../reports/allocation-tests.json
       - name: Publish allocation results
