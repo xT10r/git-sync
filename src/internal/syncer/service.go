@@ -1,4 +1,4 @@
-// Package syncer coordinates one sequential reconciliation worker.
+// Package syncer coordinates independent network and local reconciliation workers.
 package syncer
 
 import (
@@ -8,38 +8,50 @@ import (
 	"sync"
 	"time"
 
-	"git-sync/internal/snapshot"
+	"git-sync/internal/mirror"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 type Repository interface {
-	Sync(context.Context) (snapshot.Result, error)
-	Current() snapshot.Result
+	Fetch(context.Context) (string, error)
+	Reconcile(context.Context, string) (mirror.Result, error)
+	Current() mirror.Result
+	Ready() bool
 }
 
 type Status struct {
-	SHA         string    `json:"sha"`
-	Path        string    `json:"path"`
-	Ready       bool      `json:"ready"`
-	Degraded    bool      `json:"degraded"`
-	Syncing     bool      `json:"syncing"`
-	LastAttempt time.Time `json:"last_attempt"`
-	LastSuccess time.Time `json:"last_success"`
-	PublishedAt time.Time `json:"published_at"`
-	LastError   string    `json:"last_error,omitempty"`
+	SHA              string    `json:"sha"`
+	Path             string    `json:"path"`
+	Ready            bool      `json:"ready"`
+	Degraded         bool      `json:"degraded"`
+	Syncing          bool      `json:"syncing"`
+	LastAttempt      time.Time `json:"last_attempt"`
+	LastSuccess      time.Time `json:"last_success"`
+	AppliedAt        time.Time `json:"applied_at"`
+	LastError        string    `json:"last_error,omitempty"`
+	NextAttempt      time.Time `json:"next_attempt"`
+	DesiredSHA       string    `json:"desired_sha"`
+	Fetching         bool      `json:"fetching"`
+	LastFetchAttempt time.Time `json:"last_fetch_attempt"`
+	LastFetchSuccess time.Time `json:"last_fetch_success"`
+	NextFetchAttempt time.Time `json:"next_fetch_attempt"`
+	LastLocalSuccess time.Time `json:"last_local_success"`
+	FetchError       string    `json:"fetch_error,omitempty"`
+	LocalError       string    `json:"local_error,omitempty"`
 }
 
 type Service struct {
-	mu                                sync.RWMutex
-	repo                              Repository
-	interval, timeLimit               time.Duration
-	logger                            *slog.Logger
-	pending                           chan struct{}
-	status                            Status
-	started, stopping                 bool
-	attempts                          *prometheus.CounterVec
-	duration                          prometheus.Histogram
-	lastSuccess, lastPublished, ready prometheus.Gauge
+	mu                                             sync.RWMutex
+	repo                                           Repository
+	interval, timeLimit                            time.Duration
+	logger                                         *slog.Logger
+	pending                                        chan struct{}
+	status                                         Status
+	started, stopping                              bool
+	attempts, fetchAttempts                        *prometheus.CounterVec
+	duration, fetchDuration                        prometheus.Histogram
+	lastSuccess, lastApplied, lastFetch, lastLocal prometheus.Gauge
+	ready                                          prometheus.GaugeFunc
 }
 
 func New(repo Repository, interval, timeout time.Duration, logger *slog.Logger, reg prometheus.Registerer) (*Service, error) {
@@ -47,29 +59,47 @@ func New(repo Repository, interval, timeout time.Duration, logger *slog.Logger, 
 		return nil, errors.New("invalid sync service configuration")
 	}
 	current := repo.Current()
-	s := &Service{repo: repo, interval: interval, timeLimit: timeout, logger: logger, pending: make(chan struct{}, 1), status: Status{SHA: current.SHA, Path: current.Path, Ready: current.SHA != "", PublishedAt: current.PublishedAt}}
-	s.attempts = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "git_sync_attempts_total", Help: "Completed attempts by outcome."}, []string{"outcome"})
-	for _, v := range []string{"published", "unchanged", "error"} {
+	s := &Service{repo: repo, interval: interval, timeLimit: timeout, logger: logger, pending: make(chan struct{}, 1), status: Status{SHA: current.SHA, Path: current.Path, AppliedAt: current.AppliedAt}}
+	s.attempts = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "git_sync_attempts_total", Help: "Completed local reconciliations by outcome."}, []string{"outcome"})
+	for _, v := range []string{"applied", "unchanged", "error"} {
 		s.attempts.WithLabelValues(v)
 	}
-	s.duration = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "git_sync_duration_seconds", Help: "Duration of reconciliation attempts."})
-	s.lastSuccess = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_last_success_timestamp_seconds", Help: "Last successful remote reconciliation."})
-	s.lastPublished = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_last_publication_timestamp_seconds", Help: "Current snapshot publication time."})
-	s.ready = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_ready", Help: "A published snapshot is available."})
-	for _, collector := range []prometheus.Collector{s.attempts, s.duration, s.lastSuccess, s.lastPublished, s.ready} {
-		if err := reg.Register(collector); err != nil {
+	s.fetchAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "git_sync_fetch_attempts_total", Help: "Completed fetch attempts by outcome."}, []string{"outcome"})
+	for _, v := range []string{"success", "error"} {
+		s.fetchAttempts.WithLabelValues(v)
+	}
+	s.duration = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "git_sync_duration_seconds", Help: "Local reconciliation duration."})
+	s.fetchDuration = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "git_sync_fetch_duration_seconds", Help: "Fetch duration."})
+	s.lastSuccess = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_last_success_timestamp_seconds", Help: "Last successful fetch confirmed by local reconciliation."})
+	s.lastApplied = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_last_application_timestamp_seconds", Help: "Last fully applied revision time."})
+	s.lastFetch = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_last_fetch_success_timestamp_seconds", Help: "Last successful fetch in this process."})
+	s.lastLocal = prometheus.NewGauge(prometheus.GaugeOpts{Name: "git_sync_last_local_success_timestamp_seconds", Help: "Last successful local reconciliation."})
+	s.ready = prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "git_sync_ready", Help: "The data directory is fully applied."}, func() float64 {
+		if repo.Ready() {
+			return 1
+		}
+		return 0
+	})
+	for _, c := range []prometheus.Collector{s.attempts, s.fetchAttempts, s.duration, s.fetchDuration, s.lastSuccess, s.lastApplied, s.lastFetch, s.lastLocal, s.ready} {
+		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
 	}
 	if current.SHA != "" {
-		s.ready.Set(1)
-		s.lastPublished.Set(float64(current.PublishedAt.Unix()))
+		s.lastApplied.Set(float64(current.AppliedAt.Unix()))
 	}
 	return s, nil
 }
-func (s *Service) Status() Status { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }
 
-// Trigger coalesces bursts into at most one pending reconciliation.
+func (s *Service) Status() Status {
+	s.mu.RLock()
+	status := s.status
+	s.mu.RUnlock()
+	status.Ready = s.repo.Ready()
+	return status
+}
+
+// Trigger coalesces requests. The dispatcher enforces cooldown and retry deadlines.
 func (s *Service) Trigger() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -82,91 +112,30 @@ func (s *Service) Trigger() bool {
 	}
 	return true
 }
-func (s *Service) Run(ctx context.Context) error {
-	s.mu.Lock()
-	if s.started {
-		s.mu.Unlock()
-		return errors.New("sync worker already started")
-	}
-	s.started = true
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.stopping = true; s.mu.Unlock() }()
-	if ctx.Err() != nil {
-		return nil
-	}
-	s.reconcile(ctx)
-	timer := time.NewTimer(s.interval)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-s.pending:
-		case <-timer.C:
+
+func safeError(err error, phase string) string {
+	message := phase + " failed"
+	var op *mirror.OperationError
+	if errors.As(err, &op) {
+		// Never concatenate untrusted error text, even an unexpected operation label.
+		switch op.Operation {
+		case "fetch", "prepare", "apply", "state", "journal", "inspect":
+			message += " during " + op.Operation
 		}
-		if ctx.Err() != nil {
-			return nil
-		}
-		s.reconcile(ctx)
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-		timer.Reset(s.interval)
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return phase + " timed out"
+	}
+	if errors.Is(err, context.Canceled) {
+		return phase + " canceled"
+	}
+	return message
 }
-func (s *Service) reconcile(parent context.Context) {
-	start := time.Now().UTC()
-	s.mu.Lock()
-	s.status.Syncing = true
-	s.status.LastAttempt = start
-	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, s.timeLimit)
-	result, err := s.repo.Sync(ctx)
-	cancel()
-	end := time.Now().UTC()
-	s.duration.Observe(end.Sub(start).Seconds())
-	s.mu.Lock()
-	s.status.Syncing = false
-	if err != nil {
-		s.status.Degraded = true
-		// Transport errors can contain URLs/credentials: expose a bounded safe description.
-		s.status.LastError = "snapshot synchronization failed"
-		var operation *snapshot.OperationError
-		if errors.As(err, &operation) {
-			s.status.LastError += " during " + operation.Operation
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			s.status.LastError = "snapshot synchronization timed out"
-		}
-		if errors.Is(err, context.Canceled) {
-			s.status.LastError = "snapshot synchronization canceled"
-		}
-		safeError := s.status.LastError
-		s.mu.Unlock()
-		s.attempts.WithLabelValues("error").Inc()
-		s.logger.Warn(safeError)
-		return
+
+func (s *Service) updateErrors() {
+	s.status.Degraded = s.status.FetchError != "" || s.status.LocalError != ""
+	s.status.LastError = s.status.LocalError
+	if s.status.LastError == "" {
+		s.status.LastError = s.status.FetchError
 	}
-	s.status.SHA = result.SHA
-	s.status.Path = result.Path
-	s.status.Ready = result.SHA != ""
-	s.status.Degraded = false
-	s.status.LastError = ""
-	s.status.LastSuccess = end
-	s.status.PublishedAt = result.PublishedAt
-	s.mu.Unlock()
-	s.lastSuccess.Set(float64(end.Unix()))
-	if result.SHA != "" {
-		s.ready.Set(1)
-	}
-	outcome := "unchanged"
-	if result.Published {
-		outcome = "published"
-		s.lastPublished.Set(float64(result.PublishedAt.Unix()))
-		s.logger.Info("snapshot published", "sha", result.SHA)
-	}
-	s.attempts.WithLabelValues(outcome).Inc()
 }
