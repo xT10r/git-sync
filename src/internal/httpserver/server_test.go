@@ -111,3 +111,23 @@ func TestNoSecretInUnauthenticatedResponse(t *testing.T) {
 		t.Fatal("credential leaked")
 	}
 }
+
+func TestMissingAuthConfigurationFailsClosed(t *testing.T) {
+	service := &fakeService{ready: true}
+	h := Handler(config.Config{}, service, prometheus.NewRegistry())
+	for _, path := range []string{"/webhook", "/status", "/metrics"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("POST", path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+	if service.calls != 0 {
+		t.Fatal("unauthenticated webhook triggered synchronization")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatal("probe unexpectedly protected")
+	}
+}

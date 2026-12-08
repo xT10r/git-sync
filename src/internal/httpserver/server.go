@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -29,7 +30,9 @@ func Handler(cfg config.Config, s Service, gatherer prometheus.Gatherer) http.Ha
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(s.Status())
+		if err := json.NewEncoder(w).Encode(s.Status()); err != nil {
+			return // The response has started; a disconnected peer cannot receive a replacement.
+		}
 	})
 	mux.HandleFunc("/webhook", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -46,7 +49,7 @@ func Handler(cfg config.Config, s Service, gatherer prometheus.Gatherer) http.Ha
 	})
 	mux.Handle("/metrics", promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{}))
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		allowed := true
+		allowed := false
 		if cfg.HTTPUsername != "" {
 			u, p, ok := r.BasicAuth()
 			allowed = ok && equal(u, cfg.HTTPUsername) && equal(p, cfg.HTTPPassword)
@@ -71,7 +74,7 @@ func Handler(cfg config.Config, s Service, gatherer prometheus.Gatherer) http.Ha
 				return
 			}
 			if path == "/readyz" && !s.Status().Ready {
-				http.Error(w, "no published snapshot", http.StatusServiceUnavailable)
+				http.Error(w, "data directory is not fully applied", http.StatusServiceUnavailable)
 				return
 			}
 			w.WriteHeader(http.StatusOK)
@@ -103,7 +106,7 @@ func Serve(ctx context.Context, listener net.Listener, handler http.Handler) err
 		defer cancel()
 		err := server.Shutdown(shutdown)
 		if err != nil {
-			server.Close()
+			err = errors.Join(err, server.Close())
 		}
 		serveErr := <-done
 		if err != nil {

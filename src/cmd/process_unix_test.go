@@ -28,7 +28,7 @@ func TestProcessHelper(t *testing.T) {
 	}
 	os.Exit(99)
 }
-func TestProcessPublishesAndHandlesSIGTERM(t *testing.T) {
+func TestProcessAppliesAndHandlesSIGTERM(t *testing.T) {
 	remote := testutil.NewRemote(t)
 	remote.Commit("config", "one")
 	root := filepath.Join(t.TempDir(), "root")
@@ -59,7 +59,7 @@ func TestProcessPublishesAndHandlesSIGTERM(t *testing.T) {
 		deadline := time.NewTimer(5 * time.Second)
 		defer deadline.Stop()
 		for {
-			data, err := os.ReadFile(filepath.Join(root, "current", "config"))
+			data, err := os.ReadFile(filepath.Join(root, "data", "config"))
 			if err == nil && string(data) == expected {
 				return
 			}
@@ -68,21 +68,17 @@ func TestProcessPublishesAndHandlesSIGTERM(t *testing.T) {
 				stopped = true
 				t.Fatalf("early process exit: %v: %s", err, output.String())
 			case <-deadline.C:
-				t.Fatal("process did not publish " + expected)
+				t.Fatal("process did not apply " + expected)
 			default:
 				time.Sleep(time.Millisecond)
 			}
 		}
 	}
 	waitContent("one")
-	pinned, err := os.Readlink(filepath.Join(root, "current"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	remote.Commit("config", "two")
 	waitContent("two")
-	if got, err := os.ReadFile(filepath.Join(root, pinned, "config")); err != nil || string(got) != "one" {
-		t.Fatalf("old snapshot changed: %s %v", got, err)
+	if _, err := os.Lstat(filepath.Join(root, "snapshots")); !os.IsNotExist(err) {
+		t.Fatal("snapshot directory created")
 	}
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)

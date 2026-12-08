@@ -14,7 +14,7 @@ import (
 
 	"git-sync/internal/config"
 	"git-sync/internal/httpserver"
-	"git-sync/internal/snapshot"
+	"git-sync/internal/mirror"
 	"git-sync/internal/syncer"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -35,9 +35,9 @@ func run(parent context.Context, args []string, env func(string) string, out io.
 		return 2
 	}
 	logger := slog.New(slog.NewJSONHandler(out, nil))
-	repo, err := snapshot.New(cfg.Repository)
+	repo, err := mirror.New(cfg.Repository)
 	if err != nil {
-		logger.Error("initialize snapshot provider", "error", err)
+		logger.Error("initialize mirror provider", "error", err)
 		return 1
 	}
 	defer repo.Close()
