@@ -1,0 +1,6 @@
+# Historical documentation examples only: decoded literals are "your-..." placeholders.
+# Keep exact commit/path/rule/line fingerprints; never exempt whole files or rules.
+889885ed4412a756e09c16e4176b697996d83d91:docs/readme.en.md:generic-api-key:338
+889885ed4412a756e09c16e4176b697996d83d91:docs/readme.en.md:generic-api-key:339
+889885ed4412a756e09c16e4176b697996d83d91:docs/readme.ru.md:generic-api-key:319
+889885ed4412a756e09c16e4176b697996d83d91:docs/readme.ru.md:generic-api-key:320

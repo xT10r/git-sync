@@ -1,0 +1,16 @@
+title = "Repository secret scanning"
+
+[extend]
+useDefault = true
+
+# Baseline stores SHA-1 fingerprints, not credential values. Keep other fields
+# in this file and all findings in source/test files subject to default rules.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "SHA-1 fingerprints in the detect-secrets baseline schema"
+condition = "AND"
+regexTarget = "line"
+paths = ['''(^|[/\\])\.secrets\.baseline$''']
+regexes = ['''^\s*"hashed_secret":\s*"[0-9a-f]{40}",?\s*$''']
