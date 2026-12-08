@@ -224,9 +224,12 @@ jobs. Both CI and releases run the archive build and Linux binary smoke check.
 Publication downloads those archives and the scanned per-platform container
 images without rebuilding. Retain SBOM and security artifacts for traceability.
 
-Before tagging, add a nonempty `## X.Y.Z` section to `CHANGELOG.md`; its body
-becomes the description of `vX.Y.Z`. Only stable version tags are accepted for
-publication. Missing notes or failed gates block publication. Docker images
+Prepare each release in a PR to `main`, including a nonempty `## X.Y.Z` section
+in `CHANGELOG.md`. After merging and a successful CI run, create and push the
+separate `vX.Y.Z` tag on that verified commit. The tag must match the changelog
+version; its section body becomes the release description. Merging a PR alone
+does not publish a release or create a tag. Only stable version tags are
+accepted for publication. Missing notes or failed gates block publication. Docker images
 are published before the GitHub Release; a later failure can leave images
 published without a release.
 

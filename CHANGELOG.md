@@ -33,3 +33,12 @@
 - Scan container OS packages and application dependencies separately; publish SBOMs.
 - Build release archives separately, reuse scanned container images and take
   release notes from the matching changelog section.
+
+## 1.0.0
+
+Released on 2024-07-01.
+
+- Initial service for synchronizing a local directory with a remote Git repository
+  at configurable intervals.
+- HTTP server with Basic authentication and custom token authentication.
+- Builds for Linux, Windows and macOS; English log messages.
