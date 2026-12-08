@@ -1,12 +1,40 @@
+# Editor and analysis tool state
+.idea/
+.vscode/
+.sonarlint/
+.qoder/
+.harness/
 *.iml
-.idea
-*.bak
-.vscode/**/*
-.vscode/launch.json
+
+# Local configuration and credentials
+/.config/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa
+id_ecdsa
+id_ed25519
+id_dsa
+
+# Build outputs, coverage and reports
+build/
+/coverage.out
+/src/coverage*.out
+/src/coverage*.html
+fmtcoverage.html
+/reports/
+
+# Local investigations, examples and helper tools
+.local/
+TODO/
+.examples/
+.ignore
 logic.md
 Dockerfile.example
-.config/**/*
-fmtcoverage.html
+act.exe
+.config/
 
-/build/
-/coverage.out
+# Temporary files
+*.bak
