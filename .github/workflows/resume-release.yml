@@ -1,0 +1,77 @@
+name: Resume verified release
+on:
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Existing stable release tag
+        type: string
+        required: true
+      source-run-id:
+        description: Original completed Release run with successful verification jobs
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: release-refs/tags/${{ inputs.release-tag }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release-tag: ${{ steps.verify.outputs.release-tag }}
+      source-run-id: ${{ steps.verify.outputs.source-run-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag, original gates and artifact availability
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          SOURCE_RUN_ID: ${{ inputs.source-run-id }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          release_sha="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          git merge-base --is-ancestor "$release_sha" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > run.json
+          jq -e --arg sha "$release_sha" --arg tag "$RELEASE_TAG" '
+            .event == "push" and .path == ".github/workflows/release.yml" and
+            .head_sha == $sha and .head_branch == $tag and .status == "completed"
+          ' run.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/jobs?per_page=100" > jobs.json
+          jq -e --argjson required '["notes", "build / build", "certificates / certificates", "performance / allocations", "security / secrets", "security / go (gosec)", "security / go (govulncheck)", "test / test (ubuntu-latest)", "test / test (windows-latest)", "container / verify (amd64)", "container / verify (arm64)"]' '
+            [.[] | .jobs[]] as $jobs |
+            all($required[]; . as $name | any($jobs[]; .name == $name and .conclusion == "success"))
+          ' jobs.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100" > artifacts.json
+          jq -e --argjson required '["release-notes", "release-archives", "verified-image-amd64", "verified-image-arm64", "container-security-amd64", "container-security-arm64"]' '
+            [.[] | .artifacts[]] as $artifacts |
+            all($required[]; . as $name | any($artifacts[]; .name == $name and .expired == false))
+          ' artifacts.json
+          printf 'release-tag=%s\nsource-run-id=%s\n' "$RELEASE_TAG" "$SOURCE_RUN_ID" >> "$GITHUB_OUTPUT"
+  images:
+    needs: verify
+    uses: ./.github/workflows/publish-images.yml
+    with:
+      release-tag: ${{ needs.verify.outputs.release-tag }}
+      source-run-id: ${{ needs.verify.outputs.source-run-id }}
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+  release:
+    needs: [verify, images]
+    uses: ./.github/workflows/publish-release.yml
+    permissions:
+      contents: write
+      actions: read
+    with:
+      release-tag: ${{ needs.verify.outputs.release-tag }}
+      source-run-id: ${{ needs.verify.outputs.source-run-id }}
