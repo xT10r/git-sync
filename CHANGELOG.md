@@ -1,34 +1,46 @@
-<!--
- Copyright 2024 Aleksey Dobshikov
- 
- Licensed under the Apache License, Version 2.0 (the "License");
- you may not use this file except in compliance with the License.
- You may obtain a copy of the License at
- 
-     https://www.apache.org/licenses/LICENSE-2.0
- 
- Unless required by applicable law or agreed to in writing, software
- distributed under the License is distributed on an "AS IS" BASIS,
- WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- See the License for the specific language governing permissions and
- limitations under the License.
--->
-
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## 2.0.0
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+### Service
 
-## [Unreleased]
-...
+- Reconcile the selected branch into `data/`, repairing local edits, deletions
+  and extra files even when the remote commit is unchanged.
+- Fetch with retry backoff independently of cached repair; recover interrupted
+  file updates through staging and a journal.
+- Support HTTPS tokens and SSH with pinned host keys, including secret files.
+- Expose authenticated HTTP endpoints, health checks and Prometheus metrics.
 
-## [v1.0.0] - 2024-07-01
-### Added
-- Initial release of `git-sync` service.
-- Basic functionality for synchronizing a local directory with a remote Git repository.
-- Support for synchronization intervals.
-- HTTP server with basic authentication and custom token authentication.
-- Multi-platform build support for Linux, Windows, and macOS.
-- Improved logging messages and translated them to English.
+### Breaking changes
+
+- Move the Go module to `src/`; require Go 1.27.4.
+- Replace snapshot roots with `data/` and `cache/`. Create a fresh mirror root
+  and switch readers from `current` to `data` after verification.
+- Apply updates atomically per file. Directory snapshots and automatic rollback
+  are unavailable.
+- Require authentication when HTTP is enabled. Repository credentials require
+  HTTPS or SSH with a pinned host key.
+- Replace status `published_at` with `applied_at`, metric outcome `published`
+  with `applied`, and `git_sync_last_publication_timestamp_seconds` with
+  `git_sync_last_application_timestamp_seconds`. Fetch has separate metrics.
+- Run containers as UID/GID 65532; writable mounts must grant that user access.
+- Windows runtime, Git symlinks, LFS and submodules are unsupported.
+
+### Build and verification
+
+- Publish test and coverage summaries in GitHub Actions with downloadable reports.
+- Check allocation budgets, source vulnerabilities, secrets and certificates.
+- Automate dependency update PRs with Dependabot and review new dependencies
+  for high/critical vulnerabilities.
+- Scan container OS packages and application dependencies separately; publish SBOMs.
+- Build release archives separately, reuse scanned container images and take
+  release notes from the matching changelog section.
+
+## 1.0.0
+
+Released on 2024-07-01.
+
+- Initial service for synchronizing a local directory with a remote Git repository
+  at configurable intervals.
+- HTTP server with Basic authentication and custom token authentication.
+- Builds for Linux, Windows and macOS; English log messages.

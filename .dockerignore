@@ -1,4 +1,26 @@
-.idea
-*.iml
-/README.md
-/LICENSE
+# Allow only inputs needed by the production build.
+**
+!Dockerfile
+!LICENSE
+!NOTICE
+!certs/
+!certs/russian-trusted-root-ca.crt
+!src/
+!src/go.mod
+!src/go.sum
+!src/cmd/
+!src/cmd/**
+!src/internal/
+!src/internal/**
+src/**/.env*
+src/**/*.pem
+src/**/*.key
+src/**/coverage*
+src/**/reports/
+src/**/build/
+
+# Runtime SSH private keys must never enter builder layers.
+**/id_rsa
+**/id_ecdsa
+**/id_ed25519
+**/id_dsa

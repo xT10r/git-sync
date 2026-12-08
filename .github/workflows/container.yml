@@ -1,0 +1,91 @@
+name: Container verification
+on:
+  workflow_call:
+    inputs:
+      upload-image:
+        type: boolean
+        default: false
+        description: Preserve verified images for release publication
+permissions:
+  contents: read
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build exact image to test and scan
+        id: build
+        run: |
+          docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            --platform "linux/${{ matrix.arch }}" -t git-sync:smoke .
+          mkdir -p reports
+          docker inspect git-sync:smoke > reports/image-inspect.json
+          test "$(docker inspect -f '{{.Config.User}}' git-sync:smoke)" = 65532:65532
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' git-sync:smoke)" = "$GITHUB_SHA"
+          docker save git-sync:smoke -o "$RUNNER_TEMP/git-sync-image.tar"
+      - name: Exercise application and privilege boundary
+        if: matrix.arch == 'amd64'
+        run: bash .ci/container/smoke.sh
+      - name: Preserve last good data when staging runs out of space
+        if: matrix.arch == 'amd64'
+        run: bash .ci/container/disk-smoke.sh
+      - name: Scan OS packages
+        id: os
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm -v "$RUNNER_TEMP/git-sync-image.tar:/image.tar:ro" \
+            -v "$PWD/reports:/reports" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" image --input /image.tar --scanners vuln --pkg-types os \
+            --format json --output /reports/container-os.json
+          docker run --rm -v "$PWD/reports:/reports:ro" "$TRIVY_IMAGE" \
+            convert --format table --severity HIGH,CRITICAL --exit-code 1 /reports/container-os.json
+      - name: Scan service dependencies and Go runtime
+        id: application
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm -v "$RUNNER_TEMP/git-sync-image.tar:/image.tar:ro" \
+            -v "$PWD/reports:/reports" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" image --input /image.tar --scanners vuln --pkg-types library \
+            --format json --output /reports/container-application.json
+          docker run --rm -v "$PWD/reports:/reports:ro" "$TRIVY_IMAGE" \
+            convert --format table --severity HIGH,CRITICAL --exit-code 1 /reports/container-application.json
+      - name: Inventory components and scanner database
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/git-sync-image.tar:/image.tar:ro" \
+            -v "$PWD/reports:/reports" -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" image --input /image.tar --format cyclonedx --output /reports/sbom.cdx.json
+          docker run --rm -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" --version > reports/trivy-version.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: container-security-${{ matrix.arch }}
+          path: reports/
+          retention-days: 14
+      - name: Enforce both vulnerability gates
+        if: always() && (steps.os.outcome == 'failure' || steps.application.outcome == 'failure')
+        run: exit 1
+      - name: Preserve the scanned image for release
+        if: success() && inputs.upload-image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/git-sync-image.tar
+          retention-days: 1
+          if-no-files-found: error

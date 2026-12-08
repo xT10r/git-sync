@@ -1,0 +1,60 @@
+# Exact public example exceptions; mandatory secret rules are supplied by the native guard.
+rules:
+- id: codex-hardcoded-local-path
+  message: Hardcoded local or workstation-specific path detected.
+  severity: ERROR
+  languages:
+  - generic
+  paths:
+    exclude:
+    - '**/.git/**'
+    - '**/.svn/**'
+    - '**/.hg/**'
+    - '**/node_modules/**'
+    - '**/vendor/**'
+    - '**/.venv/**'
+    - '**/.idea/**'
+    - '**/.vscode/**'
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?i)(^|[^A-Za-z0-9_])[A-Za-z]:\\[^\s"'<>|]+
+    - pattern-regex: (?i)(^|[^A-Za-z0-9_])\\{2,4}[A-Za-z0-9][A-Za-z0-9._-]*\\{1,2}[A-Za-z0-9_$.-][^\r\n\s\x22\x27<>|]*
+    - pattern-regex: (?i)(^|[^A-Za-z0-9_])/(home|Users|mnt|opt|srv)/[^\s"']+
+    - pattern-regex: (?i)\b(file|smb)://[^\s"']+
+  - pattern-not-regex: (?m)^\ \ \-\-local\-path=\/srv\/git\-sync\/config\r?$
+  - pattern-not-regex: (?m)^\ \ \-v\ \/srv\/git\-sync\-secrets:\/run\/secrets:ro\ \\\r?$
+  - pattern-not-regex: (?m)^\ \ \-v\ \/srv\/secrets\/id_ed25519:\/run\/secrets\/git\-key:ro\ \\\r?$
+  - pattern-not-regex: (?m)^\ \ \-v\ \/srv\/secrets\/known_hosts:\/run\/secrets\/known_hosts:ro\ \\\r?$
+  - pattern-not-regex: (?m)^and\ branch\.\ Consumers\ read\ `\/srv\/git\-sync\/config\/data`\.\ HTTP\ is\ disabled\ unless\r?$
+  - pattern-not-regex: (?m)^required\.\ Local\ absolute\ paths\ and\ `file:\/\/\/`\ URLs\ are\ a\ separate\ source\r?$
+- id: codex-internal-host-or-ip
+  message: Internal host or private IP detected in staged content.
+  severity: WARNING
+  languages:
+  - generic
+  paths:
+    exclude:
+    - '**/*_test.go'
+    - '**/testdata/**'
+    - '**/*.snap'
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?i)\b(?:10|127)\.(?:\d{1,3}\.){2}\d{1,3}\b
+    - pattern-regex: (?i)\b192\.168\.(?:\d{1,3})\.(?:\d{1,3})\b
+    - pattern-regex: (?i)\b172\.(?:1[6-9]|2\d|3[0-1])\.(?:\d{1,3})\.(?:\d{1,3})\b
+    - pattern-regex: (?i)\b[a-z0-9.-]+\.(corp|lan|local|internal)\b
+  - pattern-not-regex: (?m)^\ \ \ \ if\ curl\ \-\-fail\ \-\-silent\ http:\/\/127\.0\.0\.1:18080\/readyz\ >\/dev\/null;\ then\ return;\ fi\r?$
+  - pattern-not-regex: (?m)^\ \ \-p\ 127\.0\.0\.1:18080:8080\ \\\r?$
+  - pattern-not-regex: (?m)^\ \ if\ curl\ \-\-fail\ \-s\ \-H\ "\$authorization"\ http:\/\/127\.0\.0\.1:18080\/status\ \|\ grep\ \-q\ '"degraded":true';\
+      then\ break;\ fi\r?$
+  - pattern-not-regex: (?m)^after="\$\(curl\ \-\-fail\ \-s\ \-H\ "\$authorization"\ http:\/\/127\.0\.0\.1:18080\/status\)"\r?$
+  - pattern-not-regex: (?m)^before="\$\(curl\ \-\-fail\ \-s\ \-H\ "\$authorization"\ http:\/\/127\.0\.0\.1:18080\/status\)"\r?$
+  - pattern-not-regex: (?m)^curl\ \-\-fail\ \-X\ POST\ \-H\ "\$authorization"\ http:\/\/127\.0\.0\.1:18080\/webhook\r?$
+  - pattern-not-regex: (?m)^curl\ \-\-fail\ \-s\ \-H\ "\$authorization"\ http:\/\/127\.0\.0\.1:18080\/status\ \|\ grep\ \-q\ '"degraded":true'\r?$
+  - pattern-not-regex: (?m)^docker\ run\ \-d\ \-\-name\ "\$name"\ \-\-read\-only\ \-\-cap\-drop=ALL\ \-\-security\-opt=no\-new\-privileges\ \
+      \ \-\-tmpfs\ \/git:rw,noexec,nosuid,size=1m,uid=65532,gid=65532,mode=0700\ \ \ \-v\ "\$fixture:\/fixture:ro"\ \-p\ 127\.0\.0\.1:18082:8080\
+      \ \ \-e\ GITSYNC_REPOSITORY_URL=\/fixture\ \-e\ GITSYNC_INTERVAL=100ms\ \ \ \-e\ GITSYNC_HTTP_SERVER_ADDR=0\.0\.0\.0:8080\ \-e\ GITSYNC_HTTP_AUTH_TOKEN="\$token"\
+      git\-sync:smoke\r?$
+  - pattern-not-regex: (?m)^status\(\)\ \{\ curl\ \-\-fail\ \-s\ \-H\ "Authorization:\ Bearer\ \$token"\ http:\/\/127\.0\.0\.1:18082\/status;\
+      \}\r?$
+  - pattern-not-regex: (?m)^test\ "\$\(curl\ \-s\ \-o\ \/dev\/null\ \-w\ '%\{http_code\}'\ http:\/\/127\.0\.0\.1:18080\/status\)"\ =\ 401\r?$

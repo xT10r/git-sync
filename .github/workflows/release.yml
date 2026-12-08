@@ -1,145 +1,86 @@
 name: Release
-
 on:
   push:
-    tags:
-      - 'v*.*.*'
-
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
+  certificates:
+    uses: ./.github/workflows/certificates.yml
   test:
     uses: ./.github/workflows/common.yml
-
-  release:
-    name: Create Release
-    needs: test
+  performance:
+    uses: ./.github/workflows/performance.yml
+  security:
+    uses: ./.github/workflows/security.yml
+  container:
+    uses: ./.github/workflows/container.yml
+    with:
+      upload-image: true
+  build:
+    uses: ./.github/workflows/build.yml
+  notes:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 5
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4.1.7
-
-      - name: Set up Go
-        uses: actions/setup-go@v5.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.21'
-
-      # Build for Linux x64
-      - name: Build for Linux x64
-        run: |
-          mkdir -p build/linux/x64
-          GOOS=linux GOARCH=amd64 go build -o build/linux/x64/git-sync ./cmd/
-
-      # Build for Windows x64
-      - name: Build for Windows x64
-        run: |
-          mkdir -p build/windows/x64
-          GOOS=windows GOARCH=amd64 go build -o build/windows/x64/git-sync.exe ./cmd/
-
-      # Build for OSX x64
-      - name: Build for OSX x64
-        run: |
-          mkdir -p build/osx/x64
-          GOOS=darwin GOARCH=amd64 go build -o build/osx/x64/git-sync ./cmd/
-
-      # Create tar.gz archive for Linux x64
-      - name: Create tar.gz for Linux x64
-        run: |
-          tar -czvf build/git-sync-linux-amd64.tar.gz -C build/linux/x64 git-sync
-
-      # Create zip archive for Windows x64
-      - name: Create zip for Windows x64
-        run: |
-          zip -j build/git-sync-windows-x64.zip build/windows/x64/git-sync.exe
-
-      # Create tar.gz archive for OSX x64
-      - name: Create tar.gz for OSX x64
-        run: |
-          tar -czvf build/git-sync-osx-x64.tar.gz -C build/osx/x64 git-sync
-
-
-      # Extract release notes from CHANGELOG.md
-      - name: Extract release notes
-        id: extract_release_notes
-        run: |
-          VERSION=${GITHUB_REF#refs/tags/}
-          awk '/## \['"$VERSION"'\]/,/^## \[/' CHANGELOG.md | sed '$d' > release_notes.md
-          if [ ! -s release_notes.md ]; then
-            awk '/## \['"$VERSION"'\]/,/^$/' CHANGELOG.md > release_notes.md
-          fi
-
-      # Create a new release
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1.1.4
-        with:
-          tag_name: ${{ github.ref_name }}
-          release_name: ${{ github.ref_name }}
-          body_path: ./release_notes.md
-          draft: false
-          prerelease: false
+          persist-credentials: false
+      - name: Extract and validate release notes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Upload artifacts to release
-      - name: Upload Linux x64 to release
-        uses: actions/upload-release-asset@v1
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: build/git-sync-linux-amd64.tar.gz
-          asset_name: git-sync-linux-amd64.tar.gz
-          asset_content_type: application/gzip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Windows x64 to release
-        uses: actions/upload-release-asset@v1
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: build/git-sync-windows-x64.zip
-          asset_name: git-sync-windows-x64.zip
-          asset_content_type: application/zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload OSX x64 to release
-        uses: actions/upload-release-asset@v1
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: build/git-sync-osx-x64.tar.gz
-          asset_name: git-sync-osx-x64.tar.gz
-          asset_content_type: application/gzip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Docker release
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      # Login docker registry
-      - name: Log in to Docker Hub
-        if: success() && startsWith(github.ref, 'refs/tags/')
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-
-      # Build and push Docker image
-      - name: Build and push Docker image
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            xt10r/git-sync:latest
-            xt10r/git-sync:${{ github.ref_name }}
-
-      # Clean Docker images
-      - name: Clean up
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          docker image prune -f
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          awk -v version="${RELEASE_TAG#v}" '
+            { sub(/\r$/, "") }
+            /^## / { if (found) exit; found = ($0 == "## " version); next }
+            found { print; if ($0 ~ /[^[:space:]]/) content = 1 }
+            END { if (!found || !content) exit 1 }
+          ' CHANGELOG.md > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          retention-days: 14
+          if-no-files-found: error
+  images:
+    needs: [test, performance, security, container, certificates, build, notes]
+    uses: ./.github/workflows/publish-images.yml
+    permissions:
+      contents: read
+      actions: read
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+  release:
+    needs: [images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified archives, SBOMs and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-archives --dir build
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-notes --dir notes
+          (cd build && sha256sum --check SHA256SUMS)
+          for arch in amd64 arm64; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "container-security-$arch" --dir "security-$arch"
+            cp "security-$arch/sbom.cdx.json" "build/sbom-$arch.cdx.json"
+          done
+      - name: Publish release artifacts with changelog notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" build/*.tar.gz build/SHA256SUMS build/sbom-*.cdx.json \
+            --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file notes/release-notes.md --verify-tag
