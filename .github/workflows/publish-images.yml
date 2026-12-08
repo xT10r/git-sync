@@ -1,6 +1,13 @@
 name: Publish verified images
 on:
   workflow_call:
+    inputs:
+      source-run-id:
+        type: string
+        default: ''
+      release-tag:
+        type: string
+        default: ''
     secrets:
       DOCKER_USERNAME:
         required: true
@@ -23,17 +30,20 @@ jobs:
       - name: Publish the exact scanned platform images
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release-tag || github.ref_name }}
+          SOURCE_RUN_ID: ${{ inputs.source-run-id || github.run_id }}
         run: |
           set -euo pipefail
           refs=()
           for arch in amd64 arm64; do
             image_dir="$RUNNER_TEMP/image-$arch"
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "verified-image-$arch" --dir "$image_dir"
+            gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "verified-image-$arch" --dir "$image_dir"
             docker load -i "$image_dir/git-sync-image.tar"
             image="xt10r/git-sync:${RELEASE_TAG}-$arch"
             docker tag git-sync:smoke "$image"
             docker push "$image"
-            refs+=("$(docker inspect -f '{{index .RepoDigests 0}}' "$image")")
+            digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            refs+=("xt10r/git-sync@$digest")
           done
           docker buildx imagetools create --tag "xt10r/git-sync:$RELEASE_TAG" --tag xt10r/git-sync:latest "${refs[@]}"

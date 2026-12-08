@@ -241,6 +241,12 @@ accepted for publication. Missing notes or failed gates block publication. Docke
 are published before the GitHub Release; a later failure can leave images
 published without a release.
 
+To resume failed publication without moving a tag, run `Resume verified release`
+on `main` with the existing tag and original Release run ID. It requires all
+original verification jobs to have passed and their artifacts to remain available.
+Scanned image archives expire after one day. Recovery reuses those artifacts
+and the original release notes; it does not rebuild or retag source commits.
+
 Certificate checks also run daily and fail 90 days before expiry, on official
 source changes or unavailable checks. Revocation remains UNKNOWN. Rotation
 requires review and rebuilding/redeploying the image; see

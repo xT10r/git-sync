@@ -59,28 +59,7 @@ jobs:
       DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
   release:
     needs: [images]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    uses: ./.github/workflows/publish-release.yml
     permissions:
       contents: write
       actions: read
-    steps:
-      - name: Download verified archives, SBOMs and release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-archives --dir build
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-notes --dir notes
-          (cd build && sha256sum --check SHA256SUMS)
-          for arch in amd64 arm64; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "container-security-$arch" --dir "security-$arch"
-            cp "security-$arch/sbom.cdx.json" "build/sbom-$arch.cdx.json"
-          done
-      - name: Publish release artifacts with changelog notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          gh release create "$RELEASE_TAG" build/*.tar.gz build/SHA256SUMS build/sbom-*.cdx.json \
-            --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file notes/release-notes.md --verify-tag
