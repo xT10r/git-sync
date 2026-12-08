@@ -1,23 +1,35 @@
-# Breaking changes
+# Changelog
 
-## Unreleased
+## 2.0.0
 
-- The Go module is in `src/`; builds require Go 1.27.4.
-- The mirror root uses `data/`, `cache/`, staging and journal recovery. Old
-  snapshot roots are rejected. Create a fresh root, verify it, then switch
-  readers from `current` to `data`.
-- Updates are atomic per file, not across the directory. No snapshot retention
-  or automatic rollback is provided.
-- Reconciliation repairs local edits/deletions and removes extra files even
-  when the remote SHA is unchanged. Network fetch and cached repair run
-  independently; webhooks cannot bypass retry backoff.
-- Enabled HTTP requires authentication. Repository credentials require HTTPS
-  or SSH with a pinned host key. Secrets can be mounted as files.
-- Status uses `applied_at` instead of `published_at`; metric outcome `applied`
-  replaces `published`, and `git_sync_last_application_timestamp_seconds`
-  replaces `git_sync_last_publication_timestamp_seconds`. Attempt/duration
-  metrics now measure local work; fetch has separate metrics.
-- Containers run as UID/GID 65532. Bind mounts must grant that user access.
+### Service
+
+- Reconcile the selected branch into `data/`, repairing local edits, deletions
+  and extra files even when the remote commit is unchanged.
+- Fetch with retry backoff independently of cached repair; recover interrupted
+  file updates through staging and a journal.
+- Support HTTPS tokens and SSH with pinned host keys, including secret files.
+- Expose authenticated HTTP endpoints, health checks and Prometheus metrics.
+
+### Breaking changes
+
+- Move the Go module to `src/`; require Go 1.27.4.
+- Replace snapshot roots with `data/` and `cache/`. Create a fresh mirror root
+  and switch readers from `current` to `data` after verification.
+- Apply updates atomically per file. Directory snapshots and automatic rollback
+  are unavailable.
+- Require authentication when HTTP is enabled. Repository credentials require
+  HTTPS or SSH with a pinned host key.
+- Replace status `published_at` with `applied_at`, metric outcome `published`
+  with `applied`, and `git_sync_last_publication_timestamp_seconds` with
+  `git_sync_last_application_timestamp_seconds`. Fetch has separate metrics.
+- Run containers as UID/GID 65532; writable mounts must grant that user access.
 - Windows runtime, Git symlinks, LFS and submodules are unsupported.
 
-See [operations](docs/operations.md) and [deployment](docs/production.md).
+### Build and verification
+
+- Publish test and coverage summaries in GitHub Actions with downloadable reports.
+- Check allocation budgets, source vulnerabilities, secrets and certificates.
+- Scan container OS packages and application dependencies separately; publish SBOMs.
+- Build release archives separately, reuse scanned container images and take
+  release notes from the matching changelog section.

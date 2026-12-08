@@ -219,9 +219,16 @@ ignored `.local/`, not the repository.
 
 Tags matching `v*.*.*` trigger release gates. Configure `DOCKER_USERNAME` and
 `DOCKER_PASSWORD` as a scoped Docker Hub token for `xt10r/git-sync`. Release
-publication reuses the scanned per-platform container archives; standalone
-binary archives are built separately from the same revision. Retain SBOM and
-security artifacts for traceability.
+publication uses separate archive build, image publication and GitHub Release
+jobs. Both CI and releases run the archive build and Linux binary smoke check.
+Publication downloads those archives and the scanned per-platform container
+images without rebuilding. Retain SBOM and security artifacts for traceability.
+
+Before tagging, add a nonempty `## X.Y.Z` section to `CHANGELOG.md`; its body
+becomes the description of `vX.Y.Z`. Only stable version tags are accepted for
+publication. Missing notes or failed gates block publication. Docker images
+are published before the GitHub Release; a later failure can leave images
+published without a release.
 
 Certificate checks also run daily and fail 90 days before expiry, on official
 source changes or unavailable checks. Revocation remains UNKNOWN. Rotation

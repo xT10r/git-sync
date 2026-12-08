@@ -12,6 +12,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  build:
+    uses: ./.github/workflows/build.yml
   certificates:
     uses: ./.github/workflows/certificates.yml
   test:

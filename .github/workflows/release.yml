@@ -20,63 +20,67 @@ jobs:
     uses: ./.github/workflows/container.yml
     with:
       upload-image: true
-  release:
-    needs: [test, performance, security, container, certificates]
+  build:
+    uses: ./.github/workflows/build.yml
+  notes:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-      actions: read
-    defaults:
-      run:
-        working-directory: src
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: src/go.mod
-          cache-dependency-path: src/go.sum
-      - name: Build supported publication platforms
-        run: |
-          mkdir -p ../build
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o ../build/git-sync ./cmd/
-            tar -czf "../build/git-sync-linux-${arch}.tar.gz" -C ../build git-sync
-          done
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o ../build/git-sync ./cmd/
-          tar -czf ../build/git-sync-darwin-arm64.tar.gz -C ../build git-sync
-          rm ../build/git-sync
-          cd ../build
-          sha256sum ./*.tar.gz > SHA256SUMS
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          # Configure this existing secret as a scoped Docker Hub access token.
-          password: ${{ secrets.DOCKER_PASSWORD }}
-      - name: Publish the exact scanned platform images
+      - name: Extract and validate release notes
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          refs=()
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          awk -v version="${RELEASE_TAG#v}" '
+            { sub(/\r$/, "") }
+            /^## / { if (found) exit; found = ($0 == "## " version); next }
+            found { print; if ($0 ~ /[^[:space:]]/) content = 1 }
+            END { if (!found || !content) exit 1 }
+          ' CHANGELOG.md > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          retention-days: 14
+          if-no-files-found: error
+  images:
+    needs: [test, performance, security, container, certificates, build, notes]
+    uses: ./.github/workflows/publish-images.yml
+    permissions:
+      contents: read
+      actions: read
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+  release:
+    needs: [images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified archives, SBOMs and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-archives --dir build
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-notes --dir notes
+          (cd build && sha256sum --check SHA256SUMS)
           for arch in amd64 arm64; do
-            image_dir="$RUNNER_TEMP/image-$arch"
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "verified-image-$arch" --dir "$image_dir"
-            docker load -i "$image_dir/git-sync-image.tar"
-            image="xt10r/git-sync:${RELEASE_TAG}-$arch"
-            docker tag git-sync:smoke "$image"
-            docker push "$image"
-            refs+=("$(docker inspect -f '{{index .RepoDigests 0}}' "$image")")
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "container-security-$arch" --dir "../build/security-$arch"
-            mv "../build/security-$arch/sbom.cdx.json" "../build/sbom-$arch.cdx.json"
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "container-security-$arch" --dir "security-$arch"
+            cp "security-$arch/sbom.cdx.json" "build/sbom-$arch.cdx.json"
           done
-          docker buildx imagetools create --tag "xt10r/git-sync:$RELEASE_TAG" --tag xt10r/git-sync:latest "${refs[@]}"
-      - name: Publish release artifacts
+      - name: Publish release artifacts with changelog notes
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" ../build/*.tar.gz ../build/SHA256SUMS ../build/sbom-*.cdx.json --generate-notes --verify-tag
+        run: |
+          gh release create "$RELEASE_TAG" build/*.tar.gz build/SHA256SUMS build/sbom-*.cdx.json \
+            --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file notes/release-notes.md --verify-tag
