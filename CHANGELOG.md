@@ -1,47 +1,51 @@
-# Unreleased — snapshot-provider redesign (breaking)
-
-- Publish immutable snapshots by commit SHA with a service-owned cache and atomic current pointer.
-- Preserve last-good on failure; recover publication on restart; lock roots against multiple writers.
-- Separate typed configuration, sequential worker, HTTP lifecycle and bounded-label metrics.
-- Add offline fixtures, failure/recovery/reader/auth tests and a SIGTERM subprocess test.
-- Require Go 1.26+; update dependencies and use a non-root static container image.
-- Remove legacy public Go packages and unfinished daemon/API stubs.
-- Migration requires a fresh root and reader/dashboard updates. Windows runtime, NFS guarantees,
-  SSH/LFS/symlinks/submodules, automatic snapshot retention and cache corruption repair are not implemented.
-
----
-
-<!--
- Copyright 2024 Aleksey Dobshikov
- 
- Licensed under the Apache License, Version 2.0 (the "License");
- you may not use this file except in compliance with the License.
- You may obtain a copy of the License at
- 
-     https://www.apache.org/licenses/LICENSE-2.0
- 
- Unless required by applicable law or agreed to in writing, software
- distributed under the License is distributed on an "AS IS" BASIS,
- WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- See the License for the specific language governing permissions and
- limitations under the License.
--->
-
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## Unreleased (breaking)
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+- Publish test/build and allocation tables to GitHub job summaries. Preserve
+  JUnit XML, execution counts, failure details and binary SHA-256 manifests
+  alongside raw reports, including incomplete/failed runs.
 
-## [Unreleased]
-...
+- Add scale regressions for 1000-file mixed updates, 64 MiB blob replacement and
+  interrupted 256-file recovery. Gate warm reconciliation allocation budgets
+  in a reusable CI/release workflow and preserve benchmark reports.
 
-## [v1.0.0] - 2024-07-01
-### Added
-- Initial release of `git-sync` service.
-- Basic functionality for synchronizing a local directory with a remote Git repository.
-- Support for synchronization intervals.
-- HTTP server with basic authentication and custom token authentication.
-- Multi-platform build support for Linux, Windows, and macOS.
-- Improved logging messages and translated them to English.
+- Distinguish revision application from same-SHA directory repair in structured
+  logs, emit error-recovery transitions, and keep log delivery outside the status
+  lock so a slow sink does not block status/trigger requests.
+
+- Negotiate SSH server algorithms from the configured host pins; a server offering
+  several keys now works with a single reviewed pin without enabling SHA-1.
+
+- Separate network backoff from local cached repair. Webhooks no longer bypass
+  retry deadlines; status and metrics distinguish remote freshness and local health.
+- Exercise staging disk exhaustion in container CI and label release images with
+  source/revision/version before scanning and preserving the exact image.
+
+- Restore clean-copy reconciliation even for an unchanged remote SHA: repair
+  local edits/deletions, remove extra paths and resolve local path obstructions.
+  Validate restored readiness against data; keep correct files untouched.
+- Support HTTPS tokens and SSH deploy keys with mandatory known_hosts checking,
+  encrypted-key passphrases and startup secret files.
+- Disable the optional HTTP listener by default in the container.
+
+- Bundle the reviewed RSA Russian Trusted Root CA and monitor its expiry and
+  official source daily; block releases on failed checks and rotate through review.
+
+- Replace snapshots with incremental `data/` updates, staging and journal recovery.
+  Individual files are replaced atomically; the tree is not.
+- Refuse old root formats. Migrate to a fresh root and switch readers from
+  `current` to `data`; update status/metrics described in operations.
+- Add single-writer locking, retry backoff and readiness.
+- Require authentication for enabled HTTP and HTTPS for repository credentials.
+  Support startup secret files alongside environment variables.
+- Move the Go module into `src/` and require Go 1.27.4.
+- Split CI into reusable stages, collect test/coverage reports, add source,
+  secret, dependency and container security gates.
+- Run the static container as UID/GID 65532 with only the mirror volume writable.
+- Remove unfinished legacy packages. Windows runtime, LFS, symlinks and
+  submodules are unsupported.
+
+## v1.0.0 — 2024-07-01
+
+- Initial Git synchronization service with HTTP endpoints and container builds.
