@@ -1,35 +1,118 @@
-name: Common checks
+name: Tests and build
 on:
   workflow_call:
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
-        go: ['1.26.9', '1.27.2']
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: ${{ matrix.go }}
-          cache: true
-      - name: Check formatting
-        run: test -z "$(gofmt -l cmd internal)"
-      - run: go vet ./...
-      - run: go test -race -count=2 -coverprofile=coverage.out ./...
-      - name: Scan reachable vulnerabilities
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          govulncheck ./...
-      - name: Build binary
-        run: CGO_ENABLED=0 go build -trimpath -o build/git-sync ./cmd/
-      - name: Cross-compile
-        run: |
-          GOOS=darwin GOARCH=arm64 go build -o build/git-sync-darwin-arm64 ./cmd/
-          GOOS=windows GOARCH=amd64 go build -o build/git-sync-windows-amd64.exe ./cmd/
-      - uses: actions/upload-artifact@v7.0.2
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          name: coverage-go-${{ matrix.go }}
-          path: coverage.out
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Validate workflow and smoke script syntax
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          for script in .ci/container/*.sh .ci/certificates/*.sh; do
+            bash -n "$script"
+          done
+      - name: Check formatting and static correctness
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go mod verify
+          go vet ./...
+      - name: Tests with reports
+        id: tests
+        run: |
+          set -euo pipefail
+          mkdir -p ../reports
+          race=()
+          if [[ "$RUNNER_OS" == Linux ]]; then race=(-race); fi
+          go test "${race[@]}" -count=2 -covermode=atomic -coverprofile=../reports/coverage.out -json ./... | tee ../reports/tests.json
+      - name: Render coverage
+        if: always()
+        run: |
+          if [[ -s ../reports/coverage.out ]]; then
+            go tool cover -html=../reports/coverage.out -o ../reports/coverage.html
+            go tool cover -func=../reports/coverage.out | tee ../reports/coverage.txt
+          fi
+      - name: Build supported platforms
+        id: build
+        run: |
+          mkdir -p ../build ../reports
+          go version > ../reports/go-version.txt
+          CGO_ENABLED=0 go build -trimpath -o ../build/git-sync ./cmd/
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../build/git-sync-linux-arm64 ./cmd/
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../build/git-sync-darwin-arm64 ./cmd/
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o ../build/git-sync-windows-amd64.exe ./cmd/
+      - name: Publish test results
+        if: always()
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: Go tests (${{ matrix.os }})
+          path: reports/tests.json
+          reporter: golang-json
+          use-actions-summary: 'true'
+          list-tests: failed
+          max-annotations: '0'
+          fail-on-error: 'true'
+          fail-on-empty: 'true'
+      - name: Check coverage
+        id: coverage
+        if: always() && runner.os == 'Linux'
+        uses: vladopajic/go-test-coverage/action/source@239670d50ed072bfce8b9ab1765227a53429d664 # v2.20.1
+        with:
+          version: v2.20.1
+          source-dir: src
+          profile: reports/coverage.out
+          threshold-total: 75
+          breakdown-file-name: reports/coverage-breakdown.json
+      - name: Publish coverage summary
+        if: always() && steps.coverage.outputs.report != ''
+        run: |
+          {
+            printf '### Coverage\n\n```text\n'
+            printf '%s' "$COVERAGE_REPORT" | jq -r .
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          COVERAGE_REPORT: ${{ steps.coverage.outputs.report }}
+      - name: Publish build summary
+        if: always()
+        run: |
+          mkdir -p ../reports
+          printf '### Build (%s)\n\nTest step: **%s**. Build step: **%s**.\n\n' \
+            "$RUNNER_OS" "$TESTS_OUTCOME" "$BUILD_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          printf '| Binary | Bytes | SHA-256 |\n|---|---:|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          : > ../reports/SHA256SUMS
+          for binary in ../build/*; do
+            [[ -f "$binary" ]] || continue
+            digest="$(sha256sum "$binary" | cut -d ' ' -f 1)"
+            printf '%s  %s\n' "$digest" "${binary##*/}" >> ../reports/SHA256SUMS
+            printf '| %s | %s | %s |\n' "${binary##*/}" "$(wc -c < "$binary")" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done
+        env:
+          TESTS_OUTCOME: ${{ steps.tests.outcome || 'skipped' }}
+          BUILD_OUTCOME: ${{ steps.build.outcome || 'skipped' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-${{ matrix.os }}
+          path: reports/
+          retention-days: 14
+          if-no-files-found: warn

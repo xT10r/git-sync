@@ -1,0 +1,57 @@
+name: Performance regressions
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  allocations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Check warm reconciliation allocation budgets
+        run: |
+          set -euo pipefail
+          mkdir -p ../reports
+          go version > ../reports/go-version.txt
+          go test -tags=performance -list '^TestCachedAllocationBudgets$' ./internal/mirror | grep -qx TestCachedAllocationBudgets
+          go test -tags=performance -run '^TestCachedAllocationBudgets$' \
+            -benchtime=3x -count=1 -json ./internal/mirror | tee ../reports/allocation-tests.json
+      - name: Publish allocation results
+        if: always()
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: Warm reconciliation allocations
+          path: reports/allocation-tests.json
+          reporter: golang-json
+          use-actions-summary: 'true'
+          list-tests: all
+          max-annotations: '0'
+          fail-on-error: 'true'
+          fail-on-empty: 'true'
+      - name: Preserve benchmark measurements
+        if: always()
+        run: |
+          if [[ -f ../reports/allocation-tests.json ]]; then
+            jq -jr 'select(.Action == "output") | .Output' ../reports/allocation-tests.json > ../reports/benchmarks.txt
+            printf '### Allocation measurements\n\n```text\n' >> "$GITHUB_STEP_SUMMARY"
+            grep 'budget .* B/op' ../reports/benchmarks.txt >> "$GITHUB_STEP_SUMMARY" || true
+            printf '\n```\nTiming is informational; budgets cover warm allocations, not total RSS.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: performance-regressions
+          path: reports/
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,0 +1,38 @@
+name: Certificate monitoring
+on:
+  workflow_call:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certificates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check trust root expiry and official source
+        env:
+          CERTIFICATE_MIN_VALID_DAYS: '90'
+        run: bash .ci/certificates/check.sh
+      - name: Certificate status summary
+        if: always()
+        run: |
+          if [[ -f reports/certificates/report.txt ]]; then
+            {
+              echo '### Certificate monitoring'
+              echo '~~~text'
+              cat reports/certificates/report.txt
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: certificate-monitoring
+          path: reports/certificates/
+          retention-days: 14
+          if-no-files-found: warn
