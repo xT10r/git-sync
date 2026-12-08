@@ -30,6 +30,8 @@
 
 - Publish test and coverage summaries in GitHub Actions with downloadable reports.
 - Check allocation budgets, source vulnerabilities, secrets and certificates.
+- Automate dependency update PRs with Dependabot and review new dependencies
+  for high/critical vulnerabilities.
 - Scan container OS packages and application dependencies separately; publish SBOMs.
 - Build release archives separately, reuse scanned container images and take
   release notes from the matching changelog section.
