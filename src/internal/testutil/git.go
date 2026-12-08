@@ -30,10 +30,10 @@ func NewRemote(t testing.TB) *Remote {
 func (r *Remote) Commit(name, contents string) plumbing.Hash {
 	r.T.Helper()
 	if name != "" {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(r.Path, name)), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(r.Path, name)), 0700); err != nil {
 			r.T.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(r.Path, name), []byte(contents), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(r.Path, name), []byte(contents), 0600); err != nil {
 			r.T.Fatal(err)
 		}
 	}

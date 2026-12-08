@@ -1,4 +1,6 @@
-package snapshot
+//go:build linux || darwin || freebsd
+
+package mirror
 
 import (
 	"context"
@@ -7,11 +9,12 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	gitClient "github.com/go-git/go-git/v5/plumbing/transport/client"
+	gitTransportHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 	stdHTTP "net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +23,6 @@ import (
 	"git-sync/internal/testutil"
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
 func provider(t *testing.T, r *testutil.Remote, branch string) (*Provider, Config) {
@@ -41,7 +43,7 @@ func read(t *testing.T, path string) string {
 	}
 	return string(b)
 }
-func TestSnapshotLifecycle(t *testing.T) {
+func TestMirrorLifecycle(t *testing.T) {
 	remote := testutil.NewRemote(t)
 	remote.Commit("dir/config", "main")
 	remote.Branch("release")
@@ -52,15 +54,15 @@ func TestSnapshotLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.SHA != first.String() || !r.Published {
+	if r.SHA != first.String() || !r.Applied {
 		t.Fatalf("initial result: %+v", r)
 	}
-	if got := read(t, filepath.Join(cfg.Root, "current", "dir/config")); got != "release1" {
+	if got := read(t, filepath.Join(cfg.Root, "data", "dir/config")); got != "release1" {
 		t.Fatal(got)
 	}
 	pinned := r.Path
 	noOp, err := p.Sync(context.Background())
-	if err != nil || noOp.Published || noOp.SHA != r.SHA {
+	if err != nil || noOp.Applied || noOp.SHA != r.SHA {
 		t.Fatalf("no-op: %+v %v", noOp, err)
 	}
 	remote.Branch("release")
@@ -69,15 +71,15 @@ func TestSnapshotLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.SHA != second.String() || !r.Published {
+	if r.SHA != second.String() || !r.Applied {
 		t.Fatalf("new revision: %+v", r)
 	}
-	if got := read(t, filepath.Join(pinned, "dir/config")); got != "release1" {
-		t.Fatal("old snapshot mutated:", got)
+	if got := read(t, filepath.Join(pinned, "dir/config")); got != "release2" {
+		t.Fatal("stable data path did not update:", got)
 	}
 	empty := remote.Commit("", "")
 	r, err = p.Sync(context.Background())
-	if err != nil || r.SHA != empty.String() || !r.Published {
+	if err != nil || r.SHA != empty.String() || !r.Applied {
 		t.Fatalf("same tree new commit: %+v %v", r, err)
 	}
 	if err = p.Close(); err != nil {
@@ -89,10 +91,10 @@ func TestSnapshotLifecycle(t *testing.T) {
 	}
 	defer p2.Close()
 	if p2.Current().SHA != empty.String() {
-		t.Fatal("published SHA not recovered")
+		t.Fatal("applied SHA not recovered")
 	}
 	r, err = p2.Sync(context.Background())
-	if err != nil || r.Published {
+	if err != nil || r.Applied {
 		t.Fatalf("restart no-op: %+v %v", r, err)
 	}
 }
@@ -122,7 +124,7 @@ func TestForcePushAndMissingBranch(t *testing.T) {
 	if _, err = p.Sync(context.Background()); err == nil {
 		t.Fatal("deleted branch used stale remote ref")
 	}
-	if got := read(t, filepath.Join(cfg.Root, "current", "file")); got != "rewritten" {
+	if got := read(t, filepath.Join(cfg.Root, "data", "file")); got != "rewritten" {
 		t.Fatal("last good lost:", got)
 	}
 }
@@ -139,7 +141,7 @@ func TestFailurePreservesPublication(t *testing.T) {
 	if _, err := p.Sync(context.Background()); !errors.Is(err, failure) {
 		t.Fatalf("publish error lost: %v", err)
 	}
-	if p.Current().SHA != first.String() || read(t, filepath.Join(cfg.Root, "current", "file")) != "one" {
+	if p.Current().SHA != first.String() || read(t, filepath.Join(cfg.Root, "data", "file")) != "one" {
 		t.Fatal("last good changed")
 	}
 	p.rename = os.Rename
@@ -158,7 +160,7 @@ func TestFailurePreservesPublication(t *testing.T) {
 	if _, err := p.Sync(context.Background()); err == nil {
 		t.Fatal("expected fetch failure")
 	}
-	if got := read(t, filepath.Join(cfg.Root, "current", "file")); got != "two" {
+	if got := read(t, filepath.Join(cfg.Root, "data", "file")); got != "two" {
 		t.Fatal(got)
 	}
 }
@@ -203,13 +205,12 @@ func TestRecoveryAndUnsupportedFiles(t *testing.T) {
 		t.Fatalf("expected LFS rejection: %v", err)
 	}
 	if p.Current().SHA != first.String() {
-		t.Fatal("bad snapshot published")
+		t.Fatal("bad revision applied")
 	}
 	p.Close()
-	partial := filepath.Join(cfg.Root, "snapshots", ".prepare-interrupted")
+	partial := filepath.Join(cfg.Root, "staging", "interrupted")
 	os.MkdirAll(partial, 0700)
 	os.WriteFile(filepath.Join(partial, "partial"), []byte("partial"), 0600)
-	os.Symlink(filepath.Join("snapshots", first.String()), filepath.Join(cfg.Root, ".current-next"))
 	p2, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -219,22 +220,7 @@ func TestRecoveryAndUnsupportedFiles(t *testing.T) {
 		t.Fatalf("partial not cleaned: %v", err)
 	}
 	if p2.Current().SHA != first.String() {
-		t.Fatal("recovery lost current")
-	}
-}
-func TestAuth(t *testing.T) {
-	p := &Provider{cfg: Config{Token: "secret", Username: "user", AuthMode: "basic"}}
-	a, ok := p.auth().(*http.BasicAuth)
-	if !ok || a.Username != "user" || a.Password != "secret" {
-		t.Fatal("bad Basic config")
-	}
-	p.cfg.AuthMode = "bearer"
-	if _, ok = p.auth().(*http.TokenAuth); !ok {
-		t.Fatal("bad Bearer config")
-	}
-	p.cfg.Token = ""
-	if p.auth() != nil {
-		t.Fatal("anonymous auth must be nil")
+		t.Fatal("recovery lost applied revision")
 	}
 }
 func TestConcurrentReads(t *testing.T) {
@@ -288,7 +274,7 @@ func TestRejectSymlinkAndGitlink(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := p.Sync(context.Background()); err == nil {
-				t.Fatal("unsupported entry published")
+				t.Fatal("unsupported entry applied")
 			}
 			if p.Current().SHA != first.String() {
 				t.Fatal("last-good changed")
@@ -296,61 +282,47 @@ func TestRejectSymlinkAndGitlink(t *testing.T) {
 		})
 	}
 }
-func TestSnapshotReadConsistency(t *testing.T) {
+func TestAtomicFileReplacement(t *testing.T) {
 	remote := testutil.NewRemote(t)
-	remote.Commit("a", "0")
-	remote.Commit("b", "0")
+	old := strings.Repeat("a", 1024*1024)
+	next := strings.Repeat("b", 1024*1024)
+	remote.Commit("file", old)
 	p, cfg := provider(t, remote, "master")
 	if _, err := p.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		for ctx.Err() == nil {
-			target, err := os.Readlink(filepath.Join(cfg.Root, "current"))
+			b, err := os.ReadFile(filepath.Join(cfg.Root, "data", "file"))
 			if err != nil {
 				done <- err
 				return
 			}
-			a, err := os.ReadFile(filepath.Join(cfg.Root, target, "a"))
-			if err != nil {
-				done <- err
-				return
-			}
-			b, err := os.ReadFile(filepath.Join(cfg.Root, target, "b"))
-			if err != nil {
-				done <- err
-				return
-			}
-			if string(a) != string(b) {
-				done <- errors.New("mixed snapshot observed")
+			if string(b) != old && string(b) != next {
+				done <- errors.New("partial file observed")
 				return
 			}
 		}
 		done <- nil
 	}()
-	for i := 1; i <= 10; i++ {
-		value := strconv.Itoa(i)
-		remote.Commit("a", value)
-		remote.Commit("b", value)
-		if _, err := p.Sync(context.Background()); err != nil {
-			cancel()
-			<-done
-			t.Fatal(err)
-		}
-	}
+	remote.Commit("file", next)
+	_, err := p.Sync(context.Background())
 	cancel()
-	if err := <-done; err != nil {
+	readErr := <-done
+	if err != nil {
 		t.Fatal(err)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 }
 func TestHTTPSCredentialsReachTransport(t *testing.T) {
 	for _, mode := range []string{"anonymous", "basic", "bearer"} {
 		t.Run(mode, func(t *testing.T) {
 			headers := make(chan string, 10)
-			server := httptest.NewServer(stdHTTP.HandlerFunc(func(w stdHTTP.ResponseWriter, r *stdHTTP.Request) {
+			server := httptest.NewTLSServer(stdHTTP.HandlerFunc(func(w stdHTTP.ResponseWriter, r *stdHTTP.Request) {
 				select {
 				case headers <- r.Header.Get("Authorization"):
 				default:
@@ -358,6 +330,9 @@ func TestHTTPSCredentialsReachTransport(t *testing.T) {
 				w.WriteHeader(stdHTTP.StatusUnauthorized)
 			}))
 			defer server.Close()
+			previous := gitClient.Protocols["https"]
+			gitClient.InstallProtocol("https", gitTransportHTTP.NewClient(server.Client()))
+			defer gitClient.InstallProtocol("https", previous)
 			cfg := Config{URL: server.URL + "/repo", Branch: "main", Root: t.TempDir()}
 			expected := ""
 			if mode != "anonymous" {
@@ -387,6 +362,38 @@ func TestHTTPSCredentialsReachTransport(t *testing.T) {
 				t.Fatal("no transport request")
 			}
 		})
+	}
+}
+
+func TestHTTPSRedirectCannotDowngradeCredentials(t *testing.T) {
+	requests := make(chan string, 1)
+	plaintext := httptest.NewServer(stdHTTP.HandlerFunc(func(w stdHTTP.ResponseWriter, r *stdHTTP.Request) {
+		select {
+		case requests <- r.Header.Get("Authorization"):
+		default:
+		}
+		w.WriteHeader(stdHTTP.StatusUnauthorized)
+	}))
+	defer plaintext.Close()
+	secure := httptest.NewTLSServer(stdHTTP.HandlerFunc(func(w stdHTTP.ResponseWriter, r *stdHTTP.Request) {
+		stdHTTP.Redirect(w, r, plaintext.URL+"/repo", stdHTTP.StatusFound)
+	}))
+	defer secure.Close()
+	previous := gitClient.Protocols["https"]
+	gitClient.InstallProtocol("https", gitTransportHTTP.NewClient(secure.Client()))
+	defer gitClient.InstallProtocol("https", previous)
+	p, err := New(Config{URL: secure.URL + "/repo", Branch: "main", Root: t.TempDir(), AuthMode: "bearer", Token: "fixture-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.Sync(context.Background()); err == nil {
+		t.Fatal("HTTPS downgrade accepted")
+	}
+	select {
+	case <-requests:
+		t.Fatal("HTTPS redirect reached plaintext transport")
+	default:
 	}
 }
 

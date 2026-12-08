@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd
 
-package snapshot
+package mirror
 
 import (
 	"golang.org/x/sys/unix"

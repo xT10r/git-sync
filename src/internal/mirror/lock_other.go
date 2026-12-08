@@ -1,6 +1,6 @@
 //go:build !linux && !darwin && !freebsd
 
-package snapshot
+package mirror
 
 import (
 	"errors"
@@ -8,5 +8,5 @@ import (
 )
 
 func lockFile(_ *os.File) error {
-	return errors.New("snapshot publication currently requires Linux, macOS or FreeBSD with local filesystem locking and symlinks")
+	return errors.New("directory synchronization currently requires Linux, macOS or FreeBSD with local filesystem locking and atomic file replacement")
 }
