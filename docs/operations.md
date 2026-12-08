@@ -195,7 +195,8 @@ Timing is informational on shared runners; allocation budgets do not bound RSS.
 
 Dependabot checks Go modules, GitHub Actions and Docker base images weekly once
 `.github/dependabot.yml` reaches `main`. Minor/patch updates are grouped per
-ecosystem; major updates stay separate. Enable Dependency graph, Dependabot
+ecosystem; major updates stay separate. Dependabot branches run CI on PR
+events; `main` is checked again after merging. Enable Dependency graph, Dependabot
 alerts and security updates in repository Settings > Advanced Security.
 A Dependency Review check on PRs fails on newly introduced high/critical
 dependency advisories and writes an Actions summary. It does not submit an approving review or merge dependency PRs.
