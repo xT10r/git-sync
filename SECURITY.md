@@ -7,9 +7,7 @@ UID/GID 65532 and a static binary on `scratch`, with CA certificates and license
 The trust bundle includes the additional RSA Russian Trusted Root CA; see
 [its source, fingerprint and limitations](certs/README.md).
 Mount only the mirror root writable, use a read-only root filesystem, drop
-capabilities and enable `no-new-privileges`. These are local hardening choices,
-not guarantees against particular CVEs. See Docker's
-[runtime security options](https://docs.docker.com/engine/containers/run/).
+capabilities and enable `no-new-privileges`. See Docker's [runtime security options](https://docs.docker.com/engine/containers/run/).
 
 The operator controls repository URL, branch, storage and credentials. Repository
 contents are untrusted data and are never executed by this service. Consumers
@@ -51,6 +49,5 @@ affected components, exposure and remediation.
 
 Do not put active secrets or exploitable private details in public issues.
 Use private vulnerability reporting if enabled; otherwise ask the maintainer
-for a private contact without disclosing details. No response-time guarantee or
-claim of audited existing deployments is made. Production validation must cover
-the actual image, storage permissions, network controls and filesystem semantics.
+for a private contact without disclosing details. Validate the deployed image, storage permissions, network controls and
+filesystem semantics before rollout.

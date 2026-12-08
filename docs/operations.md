@@ -92,42 +92,34 @@ Webhooks cannot shorten failed fetch/local retry deadlines. Healthy requests
 coalesce and observe a minimum gap of min(interval, 1 second) from completion;
 at most one fetch and one local operation run concurrently.
 
-Metrics: `git_sync_attempts_total{outcome="applied|unchanged|error"}`,
-`git_sync_duration_seconds`, `git_sync_last_success_timestamp_seconds`,
-`git_sync_last_application_timestamp_seconds`, `git_sync_ready`.
-Fetch failure can leave readiness true for the previous completed revision.
-Alert on degraded status, remote staleness and disk usage as well.
+## Status, metrics and logs
 
-Status separates desired_sha from applied sha, fetching from syncing, and
-fetch_error from local_error. next_fetch_attempt describes network scheduling;
-next_attempt describes local scheduling (zero while active/waiting for cache).
-last_fetch_success is unknown/zero until the first successful fetch in this
-process. last_local_success advances for cached repair. last_success advances
-only when a successful fetch is confirmed by local reconciliation, so cached
-repairs cannot conceal a remote outage. ready describes checked local data;
-degraded can remain true while ready is true.
+`/status` distinguishes desired/applied SHA, fetching/syncing, fetch/local errors
+and the next retry deadlines. `ready` describes the last verified local tree;
+`degraded` can remain true while `ready` is true during a remote outage.
 
-Additional metrics: git_sync_fetch_attempts_total{outcome="success|error"},
-git_sync_fetch_duration_seconds, git_sync_last_fetch_success_timestamp_seconds,
-git_sync_last_local_success_timestamp_seconds. Existing attempts/duration now
-measure local work only, not combined network and application attempts. Update
-dashboards accordingly; expected initial absence of cache is not an error.
+| Metric | Meaning |
+|---|---|
+| `git_sync_attempts_total{outcome="applied\|unchanged\|error"}` | local reconciliations |
+| `git_sync_duration_seconds` | local operation duration |
+| `git_sync_fetch_attempts_total{outcome="success\|error"}` | fetch attempts |
+| `git_sync_fetch_duration_seconds` | fetch duration |
+| `git_sync_last_success_timestamp_seconds` | successful fetch confirmed by local reconciliation |
+| `git_sync_last_fetch_success_timestamp_seconds` | last successful fetch in this process; initially zero |
+| `git_sync_last_local_success_timestamp_seconds` | last successful local check, including cached repair |
+| `git_sync_last_application_timestamp_seconds` | last data change |
+| `git_sync_ready` | completed, verified local data |
 
-## Event messages
+Cached repair cannot advance remote-success timestamps. Alert on remote
+staleness, local errors, readiness and disk usage. Counters reset at restart;
+use Prometheus `rate`/`increase` or compare deltas within one process.
 
-Structured JSON logs distinguish a new applied revision (revision applied,
-reason=revision_change) from same-SHA data repair (directory repaired,
-reason=local_drift). Both count as applied local reconciliations; this counter
-is not a count of unique commits. A no-op increases unchanged without rewriting
-files or emitting an application event.
-
-Failed fetch and local attempts increment their own error counters and emit
-bounded WARN messages. The first successful attempt after each error emits
-repository fetch recovered or directory synchronization recovered once.
-Unchanged healthy polling does not emit INFO messages. Logs exclude credentials
-and raw transport/filesystem errors. Timestamps use UTC; Prometheus timestamp
-gauges have seconds resolution. Counters reset when the process restarts;
-compare deltas within one process or use rate/increase in Prometheus.
+JSON logs distinguish `revision applied` (`revision_change`) from
+`directory repaired` (`local_drift`). Both increment `applied`; this is not a
+count of unique commits. No-ops increment `unchanged` without INFO events.
+Fetch/local failures emit bounded WARN messages and separate error counters;
+first recovery emits one recovery event. Logs omit credentials and raw transport
+errors. Timestamps are UTC; metric timestamp gauges have seconds resolution.
 
 ## Storage and recovery
 
@@ -172,106 +164,67 @@ Git cache has no enforced size limit.
 Configuration errors exit 2; fatal startup/HTTP errors exit 1; help and graceful
 SIGTERM exit 0. Sync errors keep the process alive for retries.
 
-## Migration
-
-Root format v2 refuses old snapshot roots without deleting them. Use a fresh
-root, verify readiness/SHA/content, then switch readers from `current` to `data`.
-Retain the old volume/image until migration is verified.
-Status `published_at` became `applied_at`, metric outcome `published` became
-`applied`, and `git_sync_last_publication_timestamp_seconds` became
-`git_sync_last_application_timestamp_seconds`.
-
 ## Development and CI
 
-The module and packages live in `src/`. Reusable workflows in
-`.github/workflows/` separate tests, security and container checks from
-orchestration and publication. Add stages as reusable workflows and connect
-them to both CI and release gates. Generated reports and investigation notes
-belong in ignored `.local/` or `build/`.
-
-From `src/`:
+The Go module is in `src/`. Git is required for integration fixtures:
 
 ```sh
+cd src
 mkdir -p ../build
 go vet ./...
 go test -race -coverprofile=../build/coverage.out ./...
 go tool cover -html=../build/coverage.out -o ../build/coverage.html
-go test -run '^$' -bench BenchmarkUnchangedMirror -benchmem ./internal/mirror
-govulncheck ./...
+go test -tags=performance -run '^TestCachedAllocationBudgets$' -benchtime=3x ./internal/mirror
 ```
 
-Linux CI checks runtime fixtures and races. Windows checks shared components
-and explicit unsupported startup. Container smoke checks data updates, HTTP
-auth, non-root operation, restart and shutdown. Validate other OS/storage
-combinations before deploying there.
+| Workflow | Checks |
+|---|---|
+| `common.yml` | Linux tests/race, Windows shared components, builds, reports |
+| `performance.yml` | warm allocation budgets: 2 MiB/op for 64 MiB, 8 MiB/op for 1000 small files |
+| `security.yml` | govulncheck, gosec, full-history Gitleaks |
+| `container.yml` | amd64 smoke, disk exhaustion, per-architecture Trivy and SBOM |
+| `certificates.yml` | trust-root fingerprint, expiry and official source |
+| `test.yml` | CI orchestration, including weekly security checks |
+| `release.yml` | gated release publication |
 
-## Release configuration
+Reusable workflows live in `.github/workflows/`; shared smoke/certificate
+scripts are in `.ci/`. Add new gates to both CI and release. Linux tests also
+cover 1000-file mixed updates, 64 MiB replacement and offline journal recovery.
+Allocation tests reuse the benchmarks without race/coverage instrumentation.
+Timing is informational on shared runners; allocation budgets do not bound RSS.
 
-Tags matching `v*.*.*` trigger the gated release workflow. Configure
-`DOCKER_USERNAME` and `DOCKER_PASSWORD` (a scoped Docker Hub access token)
-for the existing `xt10r/git-sync` image destination before publishing. Changes
-in this branch do not publish anything by themselves. The release loads the
-same per-platform image archives that passed scans and combines them into a
-multi-platform tag. Keep the image security/SBOM artifacts for traceability.
+### Reports
 
-Pin updates and weekly security scans are configured in GitHub Actions and
-Dependabot; ensure these features are enabled for the repository. A clean local
-run does not prove that hosted workflows or production storage were exercised.
-Certificate monitoring also runs daily and gates releases. It fails 90 days
-before the additional root expires, when the official certificate changes, or
-when freshness cannot be established. Reports explicitly mark revocation UNKNOWN;
-see [certificate monitoring and rotation](../certs/README.md#monitoring-and-rotation).
-Trust anchor changes require review and rebuilding/redeploying the image.
+Open Actions, select a run and view Summary. SHA-pinned `dorny/test-reporter`
+reads Go JSON directly. Summary mode requires no write permissions and works
+for fork PRs. Repeated runs are grouped by test name; the original `go test`
+exit status remains authoritative if an earlier repetition fails.
 
-See [production rollout and recovery](production.md) for deployment checks.
+The source variant of `vladopajic/go-test-coverage` checks Linux total coverage
+against 75%, without source exclusions. Windows produces raw coverage and HTML.
+Reporting runs after failures; failed tests/checks still fail the producing job.
 
+Artifacts `tests-ubuntu-latest` and `tests-windows-latest` contain Go JSON,
+coverage profile/HTML/text, Go version and `SHA256SUMS`; Linux also provides
+`coverage-breakdown.json`. Summary shows test failures, coverage, binary sizes,
+hashes and build outcome. Download coverage HTML to view it locally.
+`performance-regressions` contains allocation-test JSON and benchmark text.
 
-## Regression coverage and allocation budgets
+Security, certificate and SBOM reports are separate artifacts. SARIF is available
+for download; code-scanning upload is not configured. Artifacts are retained for
+14 days, except secret scans (7 days). Local investigation output belongs in
+ignored `.local/`, not the repository.
 
-The normal Linux test job includes a 1000-file mixed update: 250 files preserved,
-250 modified, 250 deleted, 250 moved, and 250 new files added. It checks the
-complete resulting tree, exact replacement count, preserved inode/mtime, no-op,
-and same-SHA repair. Another test replaces a 64 MiB file and verifies SHA-256 and
-size. A 256-file interrupted update fails after 128 replacements, then recovers
-the remaining files from its journal without an available source branch.
-These are synthetic scale fixtures, not a maximum supported workload.
+### Releases
 
-The reusable performance.yml workflow runs warm cached reconciliation benchmarks
-for 1000 small files and a 64 MiB blob. CI/release fail if allocation exceeds
-8 MiB/op or 2 MiB/op respectively, or either measurement is missing. Reports
-include timings, bytes/op, allocations/op and Go version. The budget excludes
-initial clone/fetch and does not constrain total RSS or remote repository size.
+Tags matching `v*.*.*` trigger release gates. Configure `DOCKER_USERNAME` and
+`DOCKER_PASSWORD` as a scoped Docker Hub token for `xt10r/git-sync`. Release
+publication reuses the scanned per-platform container archives; standalone
+binary archives are built separately from the same revision. Retain SBOM and
+security artifacts for traceability.
 
-Runtime timings are recorded, without a hard ns/op gate on shared runners.
-Reliable timing regression comparisons require a controlled runner and repeated
-baseline measurements. Budget changes need investigation and review; do not
-raise limits merely to make CI green. Memory soak and SSH stall diagnostics
-remain separate local checks described in production operations.
-
-
-## Viewing GitHub Actions reports
-
-Open Actions, select a workflow run and view Summary. Test jobs publish package
-results, passed/failed/error/skipped execution counts, package durations, total
-statement coverage, build outcome and binary sizes/SHA-256. Counts include
-repeats and subtests; unit and integration cases share the same Go test stream.
-The summary runs after failures as well; missing or incomplete evidence is
-explicitly reported, not presented as a successful empty run.
-
-Download tests-ubuntu-latest or tests-windows-latest under the run's Artifacts
-for tests.json, junit.xml, test-summary.json, coverage.out/HTML/text,
-build-manifest.json and summary.md. Coverage HTML must be downloaded and opened
-locally. JUnit XML is provided for consumers; GitHub does not automatically
-create a dedicated test-results view from this file alone. CI binaries themselves
-are not included in these report archives.
-
-The performance job publishes its allocation gate table in Summary and raw
-benchmark/JSON reports as performance-regressions. Certificate monitoring also
-publishes a Summary section. Source security, Gitleaks, per-architecture container
-security and SBOM reports are separate artifacts. SARIF files currently remain
-downloadable artifacts; automatic upload to GitHub's Security/code-scanning view
-is not configured.
-
-Most reports are retained14days; secret-scan artifacts7days. GitHub job logs
-also show build/test command output. Local previews are not hosted Actions runs;
-the configured reporting must still be exercised after publishing the branch.
+Certificate checks also run daily and fail 90 days before expiry, on official
+source changes or unavailable checks. Revocation remains UNKNOWN. Rotation
+requires review and rebuilding/redeploying the image; see
+[certificate policy](../certs/README.md#monitoring-and-rotation).
+See [deployment and recovery](production.md) for storage and runtime requirements.

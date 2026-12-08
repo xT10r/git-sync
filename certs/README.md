@@ -4,7 +4,6 @@
 certificate, added to the standard CA bundle in the builder and copied into
 `/etc/ssl/certs/ca-certificates.crt` in the final scratch image. It is trusted
 for all outbound HTTPS connections using the image's default system trust store.
-The existing public CA bundle is retained. No private keys are included.
 
 - Official download: https://gu-st.ru/content/Other/doc/russian_trusted_root_ca.cer
 - Official distribution page: https://www.gosuslugi.ru/crt
@@ -19,7 +18,7 @@ The downloaded certificate is normalized to PEM with LF line endings. Builds
 check its file hash and validate trust/expiry with OpenSSL. To rotate it,
 download from the official source, review identity, CA constraints, validity and
 fingerprint, and update this file, the Dockerfile file hash and the reviewed DER
-fingerprint in `.github/scripts/check-certificates.sh` together.
+fingerprint in `.ci/certificates/check.sh` together.
 Intermediate CAs are not installed as independent trust anchors; HTTPS servers
 must send their intermediate chain.
 
@@ -50,8 +49,6 @@ or replace the root if necessary. Go's standard verifier also
 [does not check revocation](https://pkg.go.dev/crypto/x509#Certificate.Verify).
 This job does not implement revocation checks for remote Git server certificates.
 
-The job never overwrites a trust anchor automatically. Rotation requires a
-reviewed change to the certificate, fingerprints and documentation, followed by
-an image rebuild and redeployment. A running scratch image does not refresh its
-bundle. The standard CA bundle is supplied by the Go builder image; Dependabot
-tracks the builder version, while deploying rebuilt images remains necessary.
+Rotation is manual: review the certificate and fingerprints, then rebuild and
+redeploy the image. A running scratch image never refreshes its trust bundle.
+The standard CA bundle comes from the Go builder image tracked by Dependabot.

@@ -2,16 +2,12 @@
 
 ## Before the first deployment
 
-A green local test is insufficient for rollout. Run the hosted CI/release gates
-on the exact revision. Retain test/coverage, security, certificate, image-inspect
-and SBOM artifacts. Container runtime smoke covers amd64; arm64 builds/scans do
-not establish arm64 runtime behavior. Verify the target architecture separately.
+Run CI on the deployed revision and retain test, security and SBOM artifacts.
+Runtime smoke checks cover amd64; validate arm64 runtime on the target host.
 
 Exercise the actual provider and selected branch with a dedicated read-only
 HTTPS token or SSH deploy key. Verify wrong/expired credentials and unknown SSH
-host keys are rejected. Tokens, host fingerprints and secret-file permissions
-are operator inputs. Local HTTPS/SSH protocol fixtures do not validate a live
-GitLab, GitHub, GitFlic or GitVerse account.
+host keys are rejected. Check credential and secret-file permissions on the target host.
 
 Provision a dedicated local filesystem for the service, writable by UID/GID
 65532, with case-sensitive names, working exclusive flock and atomic rename.
@@ -70,26 +66,21 @@ to accommodate the configured timeout and capped network backoff.
 
 ## Timeout and memory boundaries
 
-Use both a container memory limit and a lower Go GOMEMLIMIT: the former bounds
-container memory and can cause OOM termination; the latter is a soft GC target,
-not a hard RSS limit. The local 64 MiB fixture completed under 512 MiB container
-memory, GOMEMLIMIT=384MiB and one CPU; this is a measured starting point for that
-fixture, not a supported maximum repository size. Go object caches, manifests and
-pack indexes grow with the workload/history, and the disk cache has no quota.
+Set a container memory limit and a lower `GOMEMLIMIT`. The container limit can
+cause OOM termination; `GOMEMLIMIT` is a soft GC target, not a hard RSS limit.
+Go object caches, manifests and pack indexes grow with repository size/history.
+There is no built-in memory, checkout-size or disk-cache quota.
 
 At most one fetch and one local application run concurrently. Cancellation is
-cooperative: it is not safe to abandon an active writer and start a replacement.
-A stuck filesystem syscall or uncooperative dependency can exceed its context
-deadline. In particular, the current go-git SSH handshake did not return on a
-100 ms operation deadline until the stalled peer closed the connection. This
-confirmed limitation requires a transport-level cancellation fix before relying
-on SSH timeouts for unattended production operation. Normal SSH authentication
-and Git transfer were verified separately.
+cooperative: a blocked filesystem call or dependency can exceed its context
+deadline. SSH handshake cancellation is not reliably bounded by `--sync-timeout`;
+fix transport cancellation before relying on SSH deadlines for unattended use.
+Do not abandon an active writer and start a replacement on the same root.
 
-A canceled shutdown waits for active operations. The local container has a 15s
-stop grace period, after which Docker can kill the whole process. There is no
-automatic watchdog that kills a stalled operation/process. Monitor remote
-freshness, duration and goroutines; readiness can remain true for cached data.
+Shutdown waits for active operations. Configure a container stop grace period;
+after it expires the runtime may kill the process. There is no application
+watchdog. Monitor fetch freshness, operation duration and goroutines even when
+cached data remains ready.
 
 PID/thread limits do not cap Go goroutines. The HTTP server has IO timeouts but
 no application connection-count cap; keep the listener private and limit public
@@ -121,6 +112,3 @@ Rotate credentials/SSH host pins via reviewed mounted files and restart. Review
 certificate-monitoring failures; do not bypass a changed trust anchor. Replace
 the reviewed certificate/hash, rebuild, rescan and redeploy; scratch containers
 do not update their trust bundle while running. See [certificate policy](../certs/README.md).
-
-These steps require evidence from the deployment environment. They are not a
-record that a production host, hosted CI or live provider has already passed them.

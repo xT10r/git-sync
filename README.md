@@ -13,13 +13,14 @@ Requires Go 1.27.4. The Go module lives in `src/`:
 
 ```sh
 cd src
+mkdir -p ../build
 go build -trimpath -o ../build/git-sync ./cmd/
 go vet ./...
 go test -race -coverprofile=../build/coverage.out ./...
 ```
 
-Runtime supports Linux, macOS and FreeBSD on local filesystems with case-sensitive paths, flock and
-atomic rename. Windows builds shared components but refuses runtime startup.
+Runtime supports Linux, macOS and FreeBSD on local filesystems with
+case-sensitive paths, flock and atomic rename. Windows builds shared components but refuses runtime startup.
 Integration test fixtures require Git.
 
 ## Run
