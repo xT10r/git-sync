@@ -1,8 +1,6 @@
 module git-sync
 
-go 1.26.0
-
-require github.com/prometheus/client_golang v1.25.0
+go 1.27.4
 
 require (
 	dario.cat/mergo v1.0.0 // indirect
@@ -27,13 +25,14 @@ require (
 	github.com/sergi/go-diff v1.3.2-0.20230802210424-5b0b94c5c0d3 // indirect
 	github.com/skeema/knownhosts v1.3.1 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
-	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/net v0.60.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
 
 require (
 	github.com/go-git/go-git/v5 v5.19.3
-	golang.org/x/sys v0.49.0
+	github.com/prometheus/client_golang v1.25.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/sys v0.50.0
 )
