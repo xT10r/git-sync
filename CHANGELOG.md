@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.1
+
+### Service
+
+- Cancel stalled SSH connections during fetch timeouts and shutdown.
+- Reject cross-origin webhook requests and duplicate authorization headers.
+  Limit authenticated request bodies to 64 KiB.
+- Limit the HTTP listener to 128 connections and 16 concurrent handlers.
+  Excess requests at the handler limit receive HTTP 429.
+
+### Build and verification
+
+- Build with Go 1.27.5 and golang.org/x/net 0.64.0 for upstream security fixes.
+- Run a shorter CI workflow for documentation-only changes, with secret
+  scanning still enabled. Release verification runs the full suite.
+- Add CodeQL, passive ZAP API scanning and runtime security checks to CI and
+  release verification.
+- Resolve published image digests and allow interrupted release publication to
+  resume from the original verified artifacts.
+- Clarify configuration, deployment and recovery in the operator guides.
+
 ## 2.0.0
 
 ### Service
