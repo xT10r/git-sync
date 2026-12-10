@@ -101,7 +101,10 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           govulncheck -version > ../reports/govulncheck-version.txt
           govulncheck -json ./... > ../reports/govulncheck.json
-          govulncheck -mode=convert < ../reports/govulncheck.json > ../reports/govulncheck.txt
+          status=0
+          govulncheck -mode=convert < ../reports/govulncheck.json > ../reports/govulncheck.txt || status=$?
+          cat ../reports/govulncheck.txt
+          exit "$status"
       - name: Static security analysis
         if: matrix.scanner == 'gosec'
         run: |

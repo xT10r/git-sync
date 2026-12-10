@@ -1,6 +1,6 @@
 module git-sync
 
-go 1.27.4
+go 1.27.5
 
 require (
 	dario.cat/mergo v1.0.0 // indirect
@@ -33,6 +33,6 @@ require (
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/prometheus/client_golang v1.25.0
 	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 )

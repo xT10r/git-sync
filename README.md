@@ -6,7 +6,7 @@ repair can continue during a Git outage.
 
 ## Build and test
 
-Requires Go 1.27.4. The Go module lives in `src/`:
+Requires Go 1.27.5. The Go module lives in `src/`:
 
 ```sh
 cd src
