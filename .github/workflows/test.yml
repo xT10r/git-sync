@@ -13,28 +13,57 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  scope:
+    name: Detect changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      profile: ${{ steps.scope.outputs.profile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check change scope
+        id: scope
+        run: python3 .ci/ci-scope.py
   build:
+    needs: scope
+    if: needs.scope.outputs.profile == 'full'
     uses: ./.github/workflows/build.yml
   certificates:
+    needs: scope
+    if: needs.scope.outputs.profile == 'full'
     uses: ./.github/workflows/certificates.yml
   test:
+    needs: scope
+    if: needs.scope.outputs.profile == 'full'
     uses: ./.github/workflows/common.yml
   performance:
+    needs: scope
+    if: needs.scope.outputs.profile == 'full'
     uses: ./.github/workflows/performance.yml
   security:
+    needs: scope
     uses: ./.github/workflows/security.yml
+    with:
+      full-scan: ${{ needs.scope.outputs.profile != 'docs' }}
     permissions:
       contents: read
       actions: read
       security-events: write
   runtime-security:
+    needs: scope
+    if: needs.scope.outputs.profile == 'full'
     uses: ./.github/workflows/runtime-security.yml
   container:
+    needs: scope
+    if: needs.scope.outputs.profile == 'full'
     uses: ./.github/workflows/container.yml
   result:
     name: CI result
     if: always()
-    needs: [build, certificates, test, performance, security, runtime-security, container]
+    needs: [scope, build, certificates, test, performance, security, runtime-security, container]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -45,9 +74,15 @@ jobs:
           python3 - <<'PY'
           import json, os
           results = json.loads(os.environ['RESULTS'])
+          profile = results['scope']['outputs'].get('profile')
+          full_only = {'build', 'certificates', 'test', 'performance', 'runtime-security', 'container'}
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write('## CI gates\n\n| Gate | Result |\n|---|---|\n')
+              summary.write(f'## CI gates\n\nScope: {profile or "unavailable"}\n\n| Gate | Result |\n|---|---|\n')
               for name, job in results.items():
                   summary.write(f"| {name} | {job['result']} |\n")
-          raise SystemExit(0 if all(job['result'] == 'success' for job in results.values()) else 1)
+          passed = profile in {'docs', 'full'} and all(
+              job['result'] == ('skipped' if profile == 'docs' and name in full_only else 'success')
+              for name, job in results.items()
+          )
+          raise SystemExit(0 if passed else 1)
           PY
