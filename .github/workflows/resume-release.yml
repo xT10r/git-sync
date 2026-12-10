@@ -47,12 +47,12 @@ jobs:
             .head_sha == $sha and .head_branch == $tag and .status == "completed"
           ' run.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/jobs?per_page=100" > jobs.json
-          jq -e --argjson required '["notes", "build / build", "certificates / certificates", "performance / allocations", "security / secrets", "security / go (gosec)", "security / go (govulncheck)", "test / test (ubuntu-latest)", "test / test (windows-latest)", "container / verify (amd64)", "container / verify (arm64)"]' '
+          jq -e --argjson required '["notes", "build / build", "certificates / certificates", "performance / allocations", "security / secrets", "security / codeql", "security / zap", "security / go (gosec)", "security / go (govulncheck)", "runtime-security / attack", "test / test (ubuntu-latest)", "test / test (windows-latest)", "container / verify (amd64)", "container / verify (arm64)"]' '
             [.[] | .jobs[]] as $jobs |
             all($required[]; . as $name | any($jobs[]; .name == $name and .conclusion == "success"))
           ' jobs.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100" > artifacts.json
-          jq -e --argjson required '["release-notes", "release-archives", "verified-image-amd64", "verified-image-arm64", "container-security-amd64", "container-security-arm64"]' '
+          jq -e --argjson required '["release-notes", "release-archives", "verified-image-amd64", "verified-image-arm64", "container-security-amd64", "container-security-arm64", "source-security-codeql", "api-security-zap"]' '
             [.[] | .artifacts[]] as $artifacts |
             all($required[]; . as $name | any($artifacts[]; .name == $name and .expired == false))
           ' artifacts.json

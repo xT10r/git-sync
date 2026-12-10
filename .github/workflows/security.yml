@@ -1,9 +1,73 @@
-name: Source security
+name: Security scanners
 on:
   workflow_call:
 permissions:
   contents: read
 jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Test scanner report gates
+        run: python3 -m unittest discover -s .ci/security -p 'test_*.py'
+      - name: Initialize CodeQL Go analysis
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: go
+          build-mode: manual
+          queries: security-extended
+      - name: Build Go source for CodeQL extraction
+        working-directory: src
+        run: |
+          mkdir -p ../build
+          go build -a -o ../build/git-sync-codeql ./cmd/
+      - name: Analyze and publish CodeQL findings
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:go
+          output: reports/codeql
+          upload-database: false
+          # Code scanning annotates branches/PRs; tag releases retain gated SARIF artifacts.
+          upload: ${{ github.ref_type == 'tag' && 'never' || 'always' }}
+      - name: Block high and critical CodeQL findings
+        run: python3 .ci/security/report_gate.py codeql reports/codeql
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: source-security-codeql
+          path: reports/codeql/
+          retention-days: 14
+          if-no-files-found: error
+  zap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan disposable API with official ZAP
+        run: python3 .ci/security/zap.py
+      - name: Publish ZAP gate summary
+        if: always()
+        run: python3 .ci/security/report_gate.py zap reports/zap
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: api-security-zap
+          path: reports/zap/
+          retention-days: 14
+          if-no-files-found: error
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 20

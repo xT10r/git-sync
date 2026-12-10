@@ -1,114 +1,60 @@
 # Production rollout and recovery
 
-## Before the first deployment
+## Deploy
 
-Run CI on the deployed revision and retain test, security and SBOM artifacts.
-Runtime smoke checks cover amd64; validate arm64 runtime on the target host.
+Choose a verified release image by digest. Use a read-only repository token or
+SSH deploy key. Test access to the selected branch and confirm that the container
+user can read the mounted credentials.
 
-Exercise the actual provider and selected branch with a dedicated read-only
-HTTPS token or SSH deploy key. Verify wrong/expired credentials and unknown SSH
-host keys are rejected. Check credential and secret-file permissions on the target host.
+Use a case-sensitive local filesystem with exclusive flock and atomic rename.
+Keep `data/` and `staging/` on the same filesystem. The image runs as
+`65532:65532`. Give this user write access to the mirror root. Give consumers
+read-only access to `data/`. NFS, SMB and power-loss durability are unverified.
 
-Provision a dedicated local filesystem for the service, writable by UID/GID
-65532, with case-sensitive names, working exclusive flock and atomic rename.
-Staging and data must share that filesystem. Verify this on the target storage;
-NFS/SMB and power-loss durability are not guaranteed. Readers mount only data
-read-only; mutable application files live elsewhere.
-
-## Start a container
-
-Replace the sample repository and image digest with approved values. Provision
-the secret directory so UID 65532 can traverse it and read the token (0600 owned
-by that UID, or a narrowly scoped group). Never make private keys world-readable.
-
-~~~sh
+```sh
 docker volume create git-sync-data
 docker run -d --name config-mirror --restart unless-stopped \
   --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   -v git-sync-data:/git \
   -v /srv/git-sync-secrets:/run/secrets:ro \
   -e GITSYNC_REPOSITORY_URL=https://git.example.org/team/config.git \
-  -e GITSYNC_REPOSITORY_BRANCH=main \
   -e GITSYNC_REPOSITORY_TOKEN_FILE=/run/secrets/repository-token \
   -e GITSYNC_LOCAL_PATH=/git/root \
-  -e GITSYNC_INTERVAL=30s -e GITSYNC_TIMEOUT=2m \
-  git-sync@sha256:REPLACE_WITH_APPROVED_DIGEST
-~~~
+  xt10r/git-sync@sha256:REPLACE_WITH_APPROVED_DIGEST
+```
 
-HTTP stays disabled in this example. For monitoring, explicitly configure its
-bind address and a separate control token file; expose it only through an
-authenticated monitoring path/private network with TLS termination as needed.
-The readyz/livez probes are unauthenticated. Do not expose the listener publicly.
+Replace the URL and digest. Verify the applied SHA and representative files
+before switching consumers. Updates are atomic per file. Readers may see mixed
+revisions during an update. For monitoring, configure the
+[HTTP listener](operations.md#http) on a private network.
 
-Before switching readers, verify the exact applied SHA, readiness and representative
-files. Updates across files are not atomic: if the consumer requires a consistent
-multi-file transaction, this service does not meet that contract.
+## Monitor capacity and freshness
 
-## Capacity and alerts
+- Reserve space for Git history, current data and staging. Staging can hold a
+  full tree. The cache has no automatic cleanup or quota.
+- Measure disk reads, memory and duration against a representative repository.
+  Reconciliation reads and hashes files even when the remote SHA is unchanged.
+  Set a container memory limit and a lower `GOMEMLIMIT`, which is a soft GC target.
+- Alert on low disk space or inodes, restarts, readiness failures and stale
+  fetches. Cached data can stay ready during a Git outage. Use
+  `git_sync_last_fetch_success_timestamp_seconds` to track remote freshness.
+- Set a stop grace period for shutdown. The service cancels operations and waits
+  for both workers. Blocked filesystem calls can delay exit.
 
-Measure representative repository sizes, file counts and update frequency on the
-target host before setting memory/CPU limits and intervals. Each local check hashes
-tracked contents with streaming reads; it still consumes read bandwidth.
-go-git and manifests consume additional memory; blob streaming is not a process
-memory bound. An in-memory tmpfs also consumes memory, not durable disk capacity.
+## Recover
 
-Reserve space for Git history, data and staging (up to another full tree), plus
-operational headroom. Cache size is unbounded; no automatic GC or quota exists.
-Monitor filesystem free bytes/inodes and process memory; configure host/container
-limits according to measurements. Reject untrusted oversized repositories
-operationally; there is no built-in maximum checkout size.
+| Symptom | Action |
+|---|---|
+| Git is unreachable | Keep the root. Cached repair continues while fetch retries. |
+| Staging runs out of space | Free or extend storage. Failed preparation preserves current data. |
+| An update stops midway | Keep the cache and journal. Restart on the same root to replay the update. |
+| Cache or metadata is corrupt | Stop the writer and preserve the old root. Initialize a fresh root, verify its SHA and files, then switch readers. |
 
-Alert on ready=0, local/fetch errors, prolonged lack of fetch success, process
-restarts and capacity exhaustion. A zero last-fetch-success value means no
-successful fetch in this process. Cached repair can keep ready=1 during a remote
-outage; it must not satisfy the remote-freshness alert. Choose alert thresholds
-to accommodate the configured timeout and capped network backoff.
+For a backup, stop the writer and snapshot the entire root with permissions
+intact. Test restoration in a separate root. Keep configuration and credentials
+in their own backup process.
 
-## Timeout and memory boundaries
-
-Set a container memory limit and a lower `GOMEMLIMIT`. The container limit can
-cause OOM termination; `GOMEMLIMIT` is a soft GC target, not a hard RSS limit.
-Go object caches, manifests and pack indexes grow with repository size/history.
-There is no built-in memory, checkout-size or disk-cache quota.
-
-At most one fetch and one local application run concurrently. Cancellation is
-cooperative: a blocked filesystem call or dependency can exceed its context
-deadline. SSH handshake cancellation is not reliably bounded by `--sync-timeout`;
-fix transport cancellation before relying on SSH deadlines for unattended use.
-Do not abandon an active writer and start a replacement on the same root.
-
-Shutdown waits for active operations. Configure a container stop grace period;
-after it expires the runtime may kill the process. There is no application
-watchdog. Monitor fetch freshness, operation duration and goroutines even when
-cached data remains ready.
-
-PID/thread limits do not cap Go goroutines. The HTTP server has IO timeouts but
-no application connection-count cap; keep the listener private and limit public
-connections at the proxy if exposing it.
-
-## Failure, migration and rollback
-
-On remote failure, preserve the root. Local repair uses the last completely fetched
-target, without shortening fetch backoff. On staging exhaustion, free/expand
-capacity: preparation leaves old data intact and retries. An application failure
-can leave mixed files with readiness false; retain journal/cache and allow replay.
-
-For corrupt cache/metadata or incompatible root formats: stop the writer, preserve
-the old root and initialize a new root with the reviewed image/config. Verify
-SHA/readiness/content before switching readers. Never run two writers on one root.
-
-For backups, stop the service and copy/snapshot the entire root with ownership and
-permissions preserved; restart afterward. Test restore into an isolated root and
-verify content/SHA before using it. Encrypt/access-control backups containing
-private repository contents. A Git remote does not back up the local configuration,
-credential distribution or a revision removed by a force push.
-
-For rollout rollback, retain the old image/config and root until reader cutover
-has been validated. Roll back by stopping the new writer and switching readers
-to the verified old root/image. Do not start an older root format on a migrated
-root. Keeping an old image does not provide automatic data rollback.
-
-Rotate credentials/SSH host pins via reviewed mounted files and restart. Review
-certificate-monitoring failures; do not bypass a changed trust anchor. Replace
-the reviewed certificate/hash, rebuild, rescan and redeploy; scratch containers
-do not update their trust bundle while running. See [certificate policy](../certs/README.md).
+For rollback, keep the old image, configuration and root until cutover is
+verified. Stop the new writer before switching readers back. Use one writer per
+root. Restart the service after rotating tokens, keys or host pins.
+[Container CA rotation](../certs/README.md#monitoring-and-rotation)

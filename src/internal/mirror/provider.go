@@ -290,7 +290,16 @@ func (p *Provider) Fetch(ctx context.Context) (string, error) {
 	}
 	ref := plumbing.NewBranchReferenceName(p.cfg.Branch)
 	remoteRef := plumbing.ReferenceName("refs/remotes/origin/" + p.cfg.Branch)
-	err := p.fetchRepo.FetchContext(ctx, &git.FetchOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{config.RefSpec("+" + ref.String() + ":" + remoteRef.String())}, Auth: p.auth(), Tags: git.NoTags, Force: true})
+	options := &git.FetchOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{config.RefSpec("+" + ref.String() + ":" + remoteRef.String())}, Auth: p.auth(), Tags: git.NoTags, Force: true}
+	if p.sshAuth != nil {
+		var cleanup func()
+		options.ProxyOptions, cleanup = sshContextProxy(ctx)
+		defer cleanup()
+	}
+	err := p.fetchRepo.FetchContext(ctx, options)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return "", &OperationError{Operation: "fetch", Cause: err}
 	}

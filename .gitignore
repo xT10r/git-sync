@@ -38,3 +38,5 @@ act.exe
 
 # Temporary files
 *.bak
+
+__pycache__/

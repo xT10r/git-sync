@@ -23,5 +23,31 @@ jobs:
     uses: ./.github/workflows/performance.yml
   security:
     uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+  runtime-security:
+    uses: ./.github/workflows/runtime-security.yml
   container:
     uses: ./.github/workflows/container.yml
+  result:
+    name: CI result
+    if: always()
+    needs: [build, certificates, test, performance, security, runtime-security, container]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize every verification gate
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ['RESULTS'])
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('## CI gates\n\n| Gate | Result |\n|---|---|\n')
+              for name, job in results.items():
+                  summary.write(f"| {name} | {job['result']} |\n")
+          raise SystemExit(0 if all(job['result'] == 'success' for job in results.values()) else 1)
+          PY

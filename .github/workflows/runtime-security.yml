@@ -1,0 +1,59 @@
+name: Runtime security attacks
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  attack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Attack boundaries and check changing-repository resources
+        run: |
+          set -euo pipefail
+          mkdir -p ../reports/runtime-security
+          go test -race -count=1 -timeout=3m -run 'TestSecurity|TestSSH|TestHTTPSRedirect|TestRejectSymlink|TestRepairSymlink|TestRepeatedRealRepositoryLifecycle' -json ./... | tee ../reports/runtime-security/tests.json
+      - name: Fuzz HTTP authorization boundary with a bounded budget
+        run: |
+          set -euo pipefail
+          go test -run '^$' -fuzz '^FuzzSecurityUnauthorizedRequest$' -fuzztime=15s -parallel=2 ./internal/httpserver | tee ../reports/runtime-security/fuzz.txt
+      - name: Attack a running application through loopback TCP
+        run: |
+          mkdir -p ../build
+          CGO_ENABLED=0 go build -trimpath -o ../build/git-sync-security ./cmd/
+          python3 ../.ci/security/probe.py --binary ../build/git-sync-security --reports ../reports/runtime-security
+      - name: Publish attack summary
+        if: always()
+        working-directory: .
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          print('### Runtime security attacks\n')
+          path = Path('reports/runtime-security/results.json')
+          if not path.exists():
+              print('Runtime report unavailable; inspect failed steps. This is not a passing scan.')
+          else:
+              for result in json.loads(path.read_text())['results']:
+                  print(f"- {result.get('mode', 'probe')}: **{result['result']}**")
+                  for check in result.get('checks', []):
+                      print(f'  - {check}')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: runtime-security
+          path: reports/runtime-security/
+          retention-days: 14
+          if-no-files-found: error
