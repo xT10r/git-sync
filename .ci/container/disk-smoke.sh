@@ -33,7 +33,7 @@ git -C "$fixture" add config large
 git -C "$fixture" commit -m exceeds-staging-capacity
 chmod -R a+rX "$fixture"
 for ((attempt=0; attempt<100; attempt++)); do
-  if status | jq -e '.local_error | contains("prepare")' >/dev/null; then break; fi
+  if status | jq -e '(.local_error // "") | contains("prepare")' >/dev/null; then break; fi
   sleep 0.1
 done
 status | tee reports/container-disk-after.json | jq -e --arg sha "$sha"   '.ready and .degraded and (.sha == $sha) and (.desired_sha != $sha) and (.local_error | contains("prepare"))'

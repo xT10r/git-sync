@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -15,12 +16,19 @@ import (
 	"git-sync/internal/syncer"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/net/netutil"
 )
 
 type Service interface {
 	Status() syncer.Status
 	Trigger() bool
 }
+
+const (
+	maxRequestBody = 64 << 10
+	maxConnections = 128
+	maxRequests    = 16
+)
 
 func Handler(cfg config.Config, s Service, gatherer prometheus.Gatherer) http.Handler {
 	mux := http.NewServeMux()
@@ -59,8 +67,24 @@ func Handler(cfg config.Config, s Service, gatherer prometheus.Gatherer) http.Ha
 		} else if cfg.HTTPToken != "" {
 			allowed = equal(r.Header.Get("Authorization"), "Bearer "+cfg.HTTPToken)
 		}
-		if !allowed {
+		// Multiple credentials have no unambiguous identity across HTTP intermediaries.
+		if !allowed || len(r.Header.Values("Authorization")) != 1 {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.ContentLength > maxRequestBody {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		// Read before triggering any action; Content-Length alone misses chunked bodies.
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid request body", http.StatusBadRequest)
+			}
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -82,7 +106,22 @@ func Handler(cfg config.Config, s Service, gatherer prometheus.Gatherer) http.Ha
 		})
 	}
 	public.Handle("/", protected)
-	return public
+	// Browser ambient Basic credentials must not authorize cross-site writes.
+	guarded := http.NewCrossOriginProtection().Handler(public)
+	inflight := make(chan struct{}, maxRequests)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		select {
+		case inflight <- struct{}{}:
+			defer func() { <-inflight }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "too many concurrent requests", http.StatusTooManyRequests)
+			return
+		}
+		guarded.ServeHTTP(w, r)
+	})
 }
 func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func method(w http.ResponseWriter, allow string) {
@@ -92,6 +131,7 @@ func method(w http.ResponseWriter, allow string) {
 
 // Serve returns only after the listener has stopped; its caller owns worker cancellation.
 func Serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
+	listener = netutil.LimitListener(listener, maxConnections)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 16}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()

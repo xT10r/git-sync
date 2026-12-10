@@ -1,11 +1,8 @@
 # Git-Sync
 
-Mirror one Git branch into a local directory. A local worker stages changed
-files and replaces them in `data/`. Consumers read that directory; the service
-needs no Git executable at runtime. Each successful reconciliation restores
-locally changed/deleted files and removes extra entries inside the owned data
-directory, including when the remote commit has not changed. Network fetch has
-its own backoff; local repair continues from the cache during remote outages.
+Mirror one Git branch into a local directory. Consumers read files from `data/`.
+The service fetches changes and repairs the local copy independently, so cached
+repair can continue during a Git outage.
 
 ## Build and test
 
@@ -45,23 +42,16 @@ docker run --rm --read-only --cap-drop=ALL \
   git-sync:local
 ```
 
-The image runs as UID/GID `65532:65532`. New Docker named volumes inherit
-the image directory ownership; provision bind mounts for that UID. Only the
-mirror root needs write access. Changing host system files requires explicit
-mount permissions and is outside this service's contract.
+The image runs as UID/GID `65532:65532`. Give this user write access to the
+mirror root when using a bind mount.
 
 ## Operational limits
 
-Each replaced regular file is complete, but updates across multiple files are
-not atomic. Readers can observe mixed revisions. Fetch/preparation failures leave
-data intact. Interrupted application is replayed from a journal and Git cache.
+Updates are atomic per file. Readers may see mixed revisions during an update.
+The service replays interrupted updates from its journal. Git LFS, submodules,
+symlinks and automatic rollback are unsupported.
 
-LFS, submodules and Git symlinks are unsupported. There is no snapshot
-history, automatic rollback, cache size limit or automatic cache repair. Local
-changes are repaired on the next successful reconciliation; concurrent external
-writers during reconciliation are unsupported.
-NFS/SMB and power-loss durability are not guaranteed. Monitor free disk space.
-
-See [configuration and operations](docs/operations.md),
-[production rollout](docs/production.md),
-[security and CI policy](SECURITY.md), and [breaking changes](CHANGELOG.md).
+- [Configuration and operations](docs/operations.md)
+- [Production rollout and recovery](docs/production.md)
+- [Security policy](SECURITY.md) and [CI security checks](docs/security-testing.md)
+- [Release history](CHANGELOG.md)

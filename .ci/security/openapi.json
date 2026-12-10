@@ -1,0 +1,32 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "git-sync control API", "version": "1.0.0"},
+  "servers": [{"url": "http://git-sync:8080"}],
+  "security": [{"bearerAuth": []}],
+  "paths": {
+    "/status": {"get": {"operationId": "status", "responses": {
+      "200": {"description": "Synchronization status", "content": {"application/json": {"schema": {"type": "object"}}}},
+      "401": {"description": "Unauthorized"}
+    }}},
+    "/metrics": {"get": {"operationId": "metrics", "responses": {
+      "200": {"description": "Prometheus metrics", "content": {"text/plain": {"schema": {"type": "string"}}}},
+      "401": {"description": "Unauthorized"}
+    }}},
+    "/webhook": {"post": {"operationId": "trigger", "requestBody": {
+      "required": false, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+    }, "responses": {
+      "202": {"description": "Synchronization scheduled", "content": {"application/json": {"schema": {"type": "object"}}}},
+      "401": {"description": "Unauthorized"}, "403": {"description": "Cross-origin write denied"},
+      "413": {"description": "Body exceeds 64 KiB"}, "429": {"description": "Concurrent request limit"},
+      "503": {"description": "Worker stopping"}
+    }}},
+    "/livez": {"get": {"operationId": "live", "security": [], "responses": {
+      "200": {"description": "Alive", "content": {"text/plain": {"schema": {"type": "string"}}}}
+    }}},
+    "/readyz": {"get": {"operationId": "ready", "security": [], "responses": {
+      "200": {"description": "Data ready", "content": {"text/plain": {"schema": {"type": "string"}}}},
+      "503": {"description": "Data not ready"}
+    }}}
+  },
+  "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}}
+}

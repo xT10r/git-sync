@@ -16,6 +16,12 @@ jobs:
     uses: ./.github/workflows/performance.yml
   security:
     uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+  runtime-security:
+    uses: ./.github/workflows/runtime-security.yml
   container:
     uses: ./.github/workflows/container.yml
     with:
@@ -49,7 +55,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
   images:
-    needs: [test, performance, security, container, certificates, build, notes]
+    needs: [test, performance, security, runtime-security, container, certificates, build, notes]
     uses: ./.github/workflows/publish-images.yml
     permissions:
       contents: read
