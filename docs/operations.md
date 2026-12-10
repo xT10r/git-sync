@@ -125,6 +125,10 @@ The [CI workflow](../.github/workflows/test.yml) runs on pushes, pull requests
 and a weekly schedule. Open the run's **Summary** to see the gate results and
 download reports.
 
+Changes limited to the listed Markdown guides or changelog run a whitespace
+check and Gitleaks. Pull requests also run Dependency Review. Other changes,
+scheduled and manual runs, and tag releases run the full set of checks.
+
 | Check | What to look for |
 |---|---|
 | Tests | Linux race checks, Windows shared components and at least 75% Linux coverage |
